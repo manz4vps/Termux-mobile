@@ -1,15 +1,24 @@
 package com.vsmobile
 
-import android.content.Context
-import org.json.JSONArray
+import org.json.JSONObject
 
 data class Distro(val id: String, val label: String, val file: String, val sizeMb: Long)
 
-fun loadDistros(ctx: Context): List<Distro> {
-    val s = ctx.assets.open("distros.json").bufferedReader().use { it.readText() }
-    val a = JSONArray(s)
-    return (0 until a.length()).map {
+data class Manifest(
+    val csVersion: String,
+    val csFile: String,
+    val csSizeMb: Long,
+    val distros: List<Distro>
+)
+
+fun fetchManifest(): Manifest {
+    if (BuildConfig.GH_REPO.isEmpty()) throw java.io.IOException("Repo GitHub tidak diset di build")
+    val j = JSONObject(Net.fetchText(Net.baseUrl() + "manifest.json"))
+    val cs = j.getJSONObject("codeServer")
+    val a = j.getJSONArray("distros")
+    val list = (0 until a.length()).map {
         val o = a.getJSONObject(it)
         Distro(o.getString("id"), o.getString("label"), o.getString("file"), o.optLong("sizeMb"))
     }
+    return Manifest(cs.getString("version"), cs.getString("file"), cs.optLong("sizeMb"), list)
 }

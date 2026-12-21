@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -71,19 +72,49 @@ class MainActivity : Activity() {
     // ---------- Pilih distro ----------
     private fun showPicker() {
         releaseWeb()
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(56), dp(20), dp(20))
-        }
-        col.addView(TextView(this).apply { text = "Pilih distro Linux"; textSize = 24f })
+        setContentView(TextView(this).apply {
+            text = "Memuat daftar distro..."; textSize = 16f
+            setPadding(dp(24), dp(96), dp(24), dp(24))
+        })
+        Thread {
+            try {
+                val m = fetchManifest()
+                ui.post { renderPicker(m) }
+            } catch (e: Throwable) {
+                ui.post { renderPickerError(e) }
+            }
+        }.start()
+    }
+
+    private fun pickerColumn() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(56), dp(20), dp(20))
+    }
+
+    private fun renderPickerError(e: Throwable) {
+        val col = pickerColumn()
+        col.addView(TextView(this).apply { text = "Gagal memuat daftar distro"; textSize = 22f })
         col.addView(TextView(this).apply {
-            text = "Semua distro sudah ada di dalam APK, jadi tanpa internet. Ganti distro = distro lama dihapus (hemat storage). Project, /sdcard, settings & extension tidak ikut terhapus."
+            text = "$e\n\nPastikan internet aktif dan workflow \"Build Assets\" di GitHub sudah dijalankan."
             setPadding(0, dp(8), 0, dp(16))
         })
-        for (d in loadDistros(this)) {
+        col.addView(Button(this).apply { text = "Coba lagi"; setOnClickListener { showPicker() } })
+        if (installer.ready()) col.addView(Button(this).apply { text = "Kembali"; setOnClickListener { startServer() } })
+        setContentView(ScrollView(this).apply { addView(col) })
+    }
+
+    private fun renderPicker(m: Manifest) {
+        val col = pickerColumn()
+        col.addView(TextView(this).apply { text = "Pilih distro Linux"; textSize = 24f })
+        val csNote = if (installer.codeServerUpToDate(m)) "" else " Download pertama juga mengambil code-server (~${m.csSizeMb} MB)."
+        col.addView(TextView(this).apply {
+            text = "Distro diunduh dari internet saat dipilih, lalu otomatis diekstrak dan arsipnya dihapus.$csNote Project, /sdcard, settings & extension tidak ikut terhapus saat ganti distro."
+            setPadding(0, dp(8), 0, dp(16))
+        })
+        for (d in m.distros) {
             col.addView(Button(this).apply {
                 text = "${d.label}   (~${d.sizeMb} MB)"
-                setOnClickListener { confirmInstall(d) }
+                setOnClickListener { confirmInstall(m, d) }
             })
         }
         if (installer.ready()) col.addView(Button(this).apply {
@@ -93,21 +124,28 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
-    private fun confirmInstall(d: Distro) {
-        if (installer.installedId() == null) { doInstall(d); return }
+    private fun confirmInstall(m: Manifest, d: Distro) {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val metered = try { cm.isActiveNetworkMetered } catch (_: Exception) { false }
+        val sb = StringBuilder("Download sekitar ${d.sizeMb} MB")
+        if (!installer.codeServerUpToDate(m)) sb.append(" + code-server ${m.csSizeMb} MB")
+        sb.append(".")
+        if (metered) sb.append("\n\nKamu sedang pakai data seluler.")
+        if (installer.installedId() != null)
+            sb.append("\n\nDistro lama (paket yang kamu install di dalamnya) akan dihapus. Project, /sdcard, settings & extension tetap aman.")
         AlertDialog.Builder(this)
-            .setTitle("Ganti ke ${d.label}?")
-            .setMessage("Hanya distro lama (paket yang kamu install di dalamnya) yang dihapus. Project di folder VSMobile/workspace, file di /sdcard, serta settings & extension VS Code tetap aman.")
-            .setPositiveButton("Ganti") { _, _ -> doInstall(d) }
+            .setTitle("Pasang ${d.label}?")
+            .setMessage(sb.toString())
+            .setPositiveButton("Download") { _, _ -> doInstall(m, d) }
             .setNegativeButton("Batal", null)
             .show()
     }
 
-    private fun doInstall(d: Distro) {
+    private fun doInstall(m: Manifest, d: Distro) {
         stopService(Intent(this, ProotService::class.java))
         releaseWeb()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val tv = TextView(this).apply { textSize = 16f; text = "Menyiapkan…" }
+        val tv = TextView(this).apply { textSize = 16f; text = "Menyiapkan..." }
         val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -116,12 +154,13 @@ class MainActivity : Activity() {
         })
         Thread {
             try {
-                installer.install(d) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
+                installer.install(m, d) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
                 ui.post { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); startServer() }
             } catch (e: Throwable) {
                 ui.post {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    AlertDialog.Builder(this).setTitle("Gagal").setMessage(e.toString())
+                    AlertDialog.Builder(this).setTitle("Gagal")
+                        .setMessage("$e\n\nUnduhan yang sudah masuk disimpan, pilih distro lagi untuk melanjutkan.")
                         .setPositiveButton("OK", null).show()
                     showPicker()
                 }

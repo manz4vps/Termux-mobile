@@ -49,8 +49,8 @@ jobs:
             git push
           fi
 
-      - name: Unduh proot, code-server, rootfs
-        run: bash scripts/fetch-assets.sh
+      - name: Unduh proot
+        run: bash scripts/fetch-proot.sh
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -75,5 +75,6 @@ jobs:
 
       - name: Simpan 5 release terakhir saja
         run: |
-          gh release list --limit 100 --json tagName -q '.[5:][].tagName' \
+          gh release list --limit 100 --json tagName -q '.[].tagName' \
+            | grep -E '^b[0-9]+$' | tail -n +6 \
             | xargs -r -I{} gh release delete {} --cleanup-tag -y || true

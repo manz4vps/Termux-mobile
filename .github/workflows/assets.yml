@@ -1,0 +1,30 @@
+name: Build Assets (rootfs + code-server)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Unduh code-server dan rootfs
+        run: bash scripts/fetch-rootfs.sh
+
+      - name: Upload ke release "assets" (dipakai app untuk download)
+        run: |
+          gh release view assets >/dev/null 2>&1 || \
+            gh release create assets --prerelease --title assets --notes "Rootfs dan code-server yang diunduh oleh app. Jangan dihapus."
+          gh release upload assets dist/* --clobber
