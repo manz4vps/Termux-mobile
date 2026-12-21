@@ -24,11 +24,11 @@ class Installer(private val ctx: Context) {
     fun ready() = installedId() != null && codeServerReady()
 
     fun install(d: Distro, progress: (String, Int) -> Unit) {
-        if (ctx.filesDir.usableSpace < 1_800_000_000L)
-            throw IOException("Storage kurang. Butuh sekitar 1.8 GB kosong.")
         idFile.delete()
         progress("Menghapus distro lama…", 0)
         Extractor.rmrf(rootfs)
+        if (ctx.filesDir.usableSpace < 1_000_000_000L)
+            throw IOException("Storage kurang. Butuh sekitar 1 GB kosong.")
         if (!codeServerReady()) extractCodeServer(progress)
 
         progress("Ekstrak ${d.label}…", 0)
@@ -68,7 +68,7 @@ class Installer(private val ctx: Context) {
         w("etc/resolv.conf", "nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
         w("etc/hosts", "127.0.0.1 localhost\n::1 localhost\n")
         w("etc/apt/apt.conf.d/99proot", "APT::Sandbox::User \"root\";\n")
-        for (dir in listOf("root", "tmp", "opt/code-server", "sdcard", "dev/shm", "proc", "sys"))
+        for (dir in listOf("root", "root/workspace", "root/.local/share/code-server", "tmp", "opt/code-server", "sdcard", "dev/shm", "proc", "sys"))
             File(rootfs, dir).mkdirs()
     }
 }

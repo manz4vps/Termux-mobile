@@ -77,7 +77,7 @@ class MainActivity : Activity() {
         }
         col.addView(TextView(this).apply { text = "Pilih distro Linux"; textSize = 24f })
         col.addView(TextView(this).apply {
-            text = "Semua distro sudah ada di dalam APK, jadi tanpa internet. Ganti distro = distro lama dihapus (hemat storage). File di /sdcard tidak ikut terhapus."
+            text = "Semua distro sudah ada di dalam APK, jadi tanpa internet. Ganti distro = distro lama dihapus (hemat storage). Project, /sdcard, settings & extension tidak ikut terhapus."
             setPadding(0, dp(8), 0, dp(16))
         })
         for (d in loadDistros(this)) {
@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         if (installer.installedId() == null) { doInstall(d); return }
         AlertDialog.Builder(this)
             .setTitle("Ganti ke ${d.label}?")
-            .setMessage("Distro lama beserta paket & konfigurasinya akan dihapus.")
+            .setMessage("Hanya distro lama (paket yang kamu install di dalamnya) yang dihapus. Project di folder VSMobile/workspace, file di /sdcard, serta settings & extension VS Code tetap aman.")
             .setPositiveButton("Ganti") { _, _ -> doInstall(d) }
             .setNegativeButton("Batal", null)
             .show()

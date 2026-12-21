@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
 import java.io.File
 import java.security.SecureRandom
@@ -43,7 +44,7 @@ class ProotService : Service() {
         val n = Notification.Builder(this, "vs")
             .setContentTitle("VS Mobile")
             .setContentText("code-server jalan di localhost:8080")
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
@@ -76,6 +77,11 @@ class ProotService : Service() {
             val tmp = File(filesDir, "tmp").apply { mkdirs() }
             val shm = File(filesDir, "shm").apply { mkdirs() }
             log.writeText("")
+            val canShared = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+                else checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val ws = if (canShared) File(Environment.getExternalStorageDirectory(), "VSMobile") else File(filesDir, "workspace")
+            ws.mkdirs()
+            val csData = File(filesDir, "cs-data").apply { mkdirs() }
 
             val cmd = listOf(
                 "$nlib/libproot.so", "-0", "--link2symlink", "--kill-on-exit",
@@ -87,6 +93,8 @@ class ProotService : Service() {
                 "-b", "${fake.path}/uptime:/proc/uptime",
                 "-b", "${cs.path}:/opt/code-server",
                 "-b", "/storage/emulated/0:/sdcard",
+                "-b", "${ws.path}:/root/workspace",
+                "-b", "${csData.path}:/root/.local/share/code-server",
                 "/usr/bin/env", "-i",
                 "HOME=/root", "TERM=xterm-256color", "LANG=C.UTF-8",
                 "PATH=/opt/code-server/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -95,7 +103,7 @@ class ProotService : Service() {
                 "--bind-addr", "127.0.0.1:8080",
                 "--auth", "password",
                 "--disable-telemetry", "--disable-update-check",
-                "/sdcard"
+                "/root/workspace"
             )
             val pb = ProcessBuilder(cmd).redirectErrorStream(true)
             pb.environment().apply {
