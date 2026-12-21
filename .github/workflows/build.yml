@@ -1,0 +1,79 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kosongkan disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install patchelf
+        run: sudo apt-get update && sudo apt-get install -y patchelf
+
+      - name: Keystore (dibuat sekali, disimpan di repo supaya update selalu cocok)
+        run: |
+          if [ ! -f release.keystore ]; then
+            keytool -genkeypair -keystore release.keystore -alias vsmobile \
+              -keyalg RSA -keysize 2048 -validity 36500 \
+              -storepass android123 -keypass android123 \
+              -dname "CN=VSMobile,O=VSMobile,C=ID"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add release.keystore
+            git commit -m "add release keystore"
+            git push
+          fi
+
+      - name: Unduh proot, code-server, rootfs
+        run: bash scripts/fetch-assets.sh
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build release APK
+        run: gradle :app:assembleRelease --no-daemon -PvCode=${{ github.run_number }} -PghRepo=${{ github.repository }}
+
+      - name: Rename b${{ github.run_number }}.apk
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/b${{ github.run_number }}.apk
+          ls -lh out
+
+      - name: Publish ke GitHub Releases (b${{ github.run_number }})
+        run: |
+          gh release create "b${{ github.run_number }}" "out/b${{ github.run_number }}.apk" \
+            --target "${{ github.sha }}" \
+            --title "b${{ github.run_number }}" \
+            --notes "Build ${{ github.run_number }} (${{ github.sha }})" \
+            --latest
+
+      - name: Simpan 5 release terakhir saja
+        run: |
+          gh release list --limit 100 --json tagName -q '.[5:][].tagName' \
+            | xargs -r -I{} gh release delete {} --cleanup-tag -y || true
