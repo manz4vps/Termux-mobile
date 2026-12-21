@@ -103,7 +103,7 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
-    private fun renderPicker(m: Manifest) {
+    private fun renderPicker(m: AssetManifest) {
         val col = pickerColumn()
         col.addView(TextView(this).apply { text = "Pilih distro Linux"; textSize = 24f })
         val csNote = if (installer.codeServerUpToDate(m)) "" else " Download pertama juga mengambil code-server (~${m.csSizeMb} MB)."
@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
-    private fun confirmInstall(m: Manifest, d: Distro) {
+    private fun confirmInstall(m: AssetManifest, d: Distro) {
         val cm = getSystemService(ConnectivityManager::class.java)
         val metered = try { cm.isActiveNetworkMetered } catch (_: Exception) { false }
         val sb = StringBuilder("Download sekitar ${d.sizeMb} MB")
@@ -141,7 +141,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun doInstall(m: Manifest, d: Distro) {
+    private fun doInstall(m: AssetManifest, d: Distro) {
         stopService(Intent(this, ProotService::class.java))
         releaseWeb()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

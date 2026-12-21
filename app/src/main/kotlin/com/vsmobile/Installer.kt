@@ -20,11 +20,11 @@ class Installer(private val ctx: Context) {
 
     private fun codeServerPresent() = csMarker.exists() && File(codeServer, "bin/code-server").exists()
 
-    fun codeServerUpToDate(m: Manifest) = codeServerPresent() && csMarker.readText() == m.csVersion
+    fun codeServerUpToDate(m: AssetManifest) = codeServerPresent() && csMarker.readText() == m.csVersion
 
     fun ready() = installedId() != null && codeServerPresent()
 
-    fun install(m: Manifest, d: Distro, progress: (String, Int) -> Unit) {
+    fun install(m: AssetManifest, d: Distro, progress: (String, Int) -> Unit) {
         idFile.delete()
         progress("Menghapus distro lama...", 0)
         Extractor.rmrf(rootfs)

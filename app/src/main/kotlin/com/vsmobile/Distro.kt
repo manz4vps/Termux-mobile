@@ -4,14 +4,14 @@ import org.json.JSONObject
 
 data class Distro(val id: String, val label: String, val file: String, val sizeMb: Long)
 
-data class Manifest(
+data class AssetManifest(
     val csVersion: String,
     val csFile: String,
     val csSizeMb: Long,
     val distros: List<Distro>
 )
 
-fun fetchManifest(): Manifest {
+fun fetchManifest(): AssetManifest {
     if (BuildConfig.GH_REPO.isEmpty()) throw java.io.IOException("Repo GitHub tidak diset di build")
     val j = JSONObject(Net.fetchText(Net.baseUrl() + "manifest.json"))
     val cs = j.getJSONObject("codeServer")
@@ -20,5 +20,5 @@ fun fetchManifest(): Manifest {
         val o = a.getJSONObject(it)
         Distro(o.getString("id"), o.getString("label"), o.getString("file"), o.optLong("sizeMb"))
     }
-    return Manifest(cs.getString("version"), cs.getString("file"), cs.optLong("sizeMb"), list)
+    return AssetManifest(cs.getString("version"), cs.getString("file"), cs.optLong("sizeMb"), list)
 }
