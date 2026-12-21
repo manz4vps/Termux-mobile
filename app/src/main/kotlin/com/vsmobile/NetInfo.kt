@@ -11,13 +11,16 @@ import kotlin.math.roundToInt
 
 object NetInfo {
     /** IP router (default gateway) dari jaringan aktif, atau null kalau tidak ada. */
-    fun gateway(ctx: Context): String? = try {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val lp = cm.getLinkProperties(cm.activeNetwork ?: return null)
-        val routes = lp?.routes.orEmpty().filter { it.isDefaultRoute && it.gateway != null }
-        val r = routes.firstOrNull { it.gateway is Inet4Address } ?: routes.firstOrNull()
-        r?.gateway?.hostAddress?.substringBefore('%')
-    } catch (_: Exception) { null }
+    fun gateway(ctx: Context): String? {
+        return try {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val net = cm.activeNetwork ?: return null
+            val lp = cm.getLinkProperties(net) ?: return null
+            val routes = lp.routes.filter { it.isDefaultRoute && it.gateway != null }
+            val r = routes.firstOrNull { it.gateway is Inet4Address } ?: routes.firstOrNull()
+            r?.gateway?.hostAddress?.substringBefore('%')
+        } catch (_: Exception) { null }
+    }
 
     /** IP HP di Wi-Fi/LAN (IPv4). */
     fun localIp(): String? = try {

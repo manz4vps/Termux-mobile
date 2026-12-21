@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Paths
 
 /** Perintah proot untuk membuka shell di dalam rootfs (dipakai mode Terminal). */
 object Proot {
@@ -26,6 +29,40 @@ object Proot {
         return ws
     }
 
+    /** Seperti termux-setup-storage di Termux, di sini namanya vscode-setup-storage: ~/storage berisi shortcut ke folder di /sdcard + perintah termux-setup-storage. */
+    fun setupStorage(ctx: Context) {
+        try {
+            val rootfs = File(ctx.filesDir, "rootfs")
+            val dir = File(rootfs, "root/storage").apply { mkdirs() }
+            val links = mapOf(
+                "shared" to "/sdcard", "downloads" to "/sdcard/Download", "dcim" to "/sdcard/DCIM",
+                "documents" to "/sdcard/Documents", "pictures" to "/sdcard/Pictures",
+                "music" to "/sdcard/Music", "movies" to "/sdcard/Movies"
+            )
+            for ((name, target) in links) {
+                val p = File(dir, name).toPath()
+                if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(p, Paths.get(target))
+            }
+            val script = listOf(
+                "#!/bin/sh",
+                "if [ -z \"\$(ls -A /sdcard 2>/dev/null)\" ]; then",
+                "  echo 'Penyimpanan HP belum bisa diakses.'",
+                "  echo \"Buka tab Setelan di app, aktifkan 'Akses semua file', lalu buka terminal baru.\"",
+                "  exit 1",
+                "fi",
+                "mkdir -p ~/storage",
+                "for p in shared:/sdcard downloads:/sdcard/Download dcim:/sdcard/DCIM documents:/sdcard/Documents pictures:/sdcard/Pictures music:/sdcard/Music movies:/sdcard/Movies; do",
+                "  ln -sfn \"\${p#*:}\" ~/storage/\"\${p%%:*}\"",
+                "done",
+                "echo 'Selesai. Lihat isinya dengan: ls ~/storage'"
+            ).joinToString("\n") + "\n"
+            val sh = File(rootfs, "usr/local/bin/vscode-setup-storage")
+            sh.parentFile?.mkdirs()
+            sh.writeText(script)
+            sh.setExecutable(true, false)
+        } catch (_: Exception) {}
+    }
+
     /** Elemen pertama = path libproot.so (juga dipakai sebagai argv[0]). */
     fun shellCommand(ctx: Context): List<String> {
         val nlib = ctx.applicationInfo.nativeLibraryDir
@@ -33,6 +70,7 @@ object Proot {
         val fake = File(ctx.filesDir, "fake").apply { mkdirs() }; writeFake(fake)
         val shm = File(ctx.filesDir, "shm").apply { mkdirs() }
         val ws = workspace(ctx)
+        setupStorage(ctx)
         return listOf(
             "$nlib/libproot.so", "-0", "--link2symlink", "--kill-on-exit",
             "-r", rootfs.path, "-w", "/root",

@@ -114,7 +114,7 @@ class SettingsScreen(
         box.addView(section("PENYIMPANAN"))
         box.addView(action(
             if (storageOk()) "Akses semua file: aktif" else "Akses semua file: belum aktif",
-            if (storageOk()) "Penyimpanan HP muncul di /sdcard" else "Ketuk untuk mengaktifkan, lalu mulai ulang terminal"
+            if (storageOk()) "Penyimpanan HP ada di /sdcard dan ~/storage. Perintah vscode-setup-storage juga tersedia." else "Ketuk untuk mengaktifkan, lalu mulai ulang terminal"
         ) { openStorageSettings() })
         box.addView(card(texts("Folder project", "/root/workspace di Linux = folder ${Proot.workspace(act).absolutePath} di HP")))
 
