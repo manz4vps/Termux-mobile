@@ -12,36 +12,34 @@ import java.util.zip.GZIPInputStream
 
 class Installer(private val ctx: Context) {
     val rootfs = File(ctx.filesDir, "rootfs")
-    val codeServer = File(ctx.filesDir, "code-server")
     private val dl = File(ctx.filesDir, "dl")
     private val idFile = File(ctx.filesDir, "rootfs.id")
-    private val csMarker = File(codeServer, ".ver")
 
     fun installedId(): String? = if (idFile.exists()) idFile.readText().trim() else null
 
-    private fun codeServerPresent() = csMarker.exists() && File(codeServer, "bin/code-server").exists()
-
-    fun codeServerUpToDate(m: AssetManifest) = codeServerPresent() && csMarker.readText() == m.csVersion
-
-    fun ready() = installedId() != null && codeServerPresent()
-
     fun rootfsReady() = installedId() != null
 
-    fun install(m: AssetManifest, d: Distro, withCs: Boolean, progress: (String, Int) -> Unit) {
+    /** Hapus sisa code-server dari versi lama (hemat storage). */
+    fun cleanupLegacy() {
+        for (n in listOf("code-server", "cs-data")) {
+            val f = File(ctx.filesDir, n)
+            if (f.exists()) try { Extractor.rmrf(f) } catch (_: Exception) {}
+        }
+        dl.listFiles()?.forEach { if (it.name.startsWith("code-server")) it.delete() }
+    }
+
+    fun install(d: Distro, progress: (String, Int) -> Unit) {
         idFile.delete()
         progress("Menghapus distro lama...", 0)
         Extractor.rmrf(rootfs)
 
         dl.mkdirs()
-        val keep = setOf(d.file, d.file + ".part", m.csFile, m.csFile + ".part")
+        val keep = setOf(d.file, d.file + ".part")
         dl.listFiles()?.forEach { if (it.name !in keep) it.delete() }
 
-        val needCs = withCs && !codeServerUpToDate(m)
-        val need = d.sizeMb * 1048576L + 900_000_000L + (if (needCs) m.csSizeMb * 2 * 1048576L else 0L)
+        val need = d.sizeMb * 1048576L + 900_000_000L
         if (ctx.filesDir.usableSpace < need)
             throw IOException("Storage kurang. Butuh sekitar ${need / 1048576} MB kosong.")
-
-        if (needCs) fetchCodeServer(m, progress)
 
         val rf = File(dl, d.file)
         fetch("Mengunduh ${d.label}", d.file, rf, progress)
@@ -51,25 +49,6 @@ class Installer(private val ctx: Context) {
         prepareRootfs(d)
         idFile.writeText(d.id)
         progress("Selesai", 100)
-    }
-
-    /** Pasang code-server saja (rootfs sudah ada), dipakai saat pindah dari mode Terminal ke VS Code. */
-    fun installCodeServer(m: AssetManifest, progress: (String, Int) -> Unit) {
-        dl.mkdirs()
-        val need = m.csSizeMb * 2 * 1048576L + 300_000_000L
-        if (ctx.filesDir.usableSpace < need)
-            throw IOException("Storage kurang. Butuh sekitar ${need / 1048576} MB kosong.")
-        fetchCodeServer(m, progress)
-        progress("Selesai", 100)
-    }
-
-    private fun fetchCodeServer(m: AssetManifest, progress: (String, Int) -> Unit) {
-        val f = File(dl, m.csFile)
-        fetch("Mengunduh code-server", m.csFile, f, progress)
-        Extractor.rmrf(codeServer)
-        extract("Ekstrak code-server", f, codeServer, 1, false, progress)
-        csMarker.writeText(m.csVersion)
-        f.delete()
     }
 
     private fun mb(b: Long) = String.format(Locale.US, "%.2f MB", b / 1048576.0)

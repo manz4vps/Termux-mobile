@@ -1,19 +1,11 @@
 #!/usr/bin/env bash
-# Mengunduh code-server + rootfs lalu membuat manifest.json di folder dist/ (diunggah ke release "assets").
+# Mengunduh rootfs (arm64 + armhf) lalu membuat manifest.json di folder dist/ (diunggah ke release "assets").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 A=dist
 W=$(mktemp -d)
 mkdir -p "$A"
 
-echo "== code-server (terbaru, arm64 standalone + Node bawaan) =="
-mkdir -p "$W/cs"
-gh release download -R coder/code-server -p '*-linux-arm64.tar.gz' -D "$W/cs"
-cs=$(ls "$W"/cs/*.tar.gz | head -1)
-CSV=$(basename "$cs" | sed -E 's/code-server-([0-9.]+)-linux.*/\1/')
-mv "$cs" "$A/code-server.tar.gz"
-CSSIZE=$(( $(stat -c%s "$A/code-server.tar.gz") / 1048576 ))
-ls -lh "$A/code-server.tar.gz"
 
 echo "== rootfs Ubuntu/Debian arm64 (linuxcontainers.org) =="
 list=(
@@ -74,10 +66,10 @@ else
 fi
 [ ${#entries[@]} -gt 0 ] || { echo "tidak ada rootfs yang berhasil"; exit 1; }
 json=$(IFS=,; echo "[${entries[*]}]")
-echo "{\"codeServer\":{\"version\":\"$CSV\",\"file\":\"code-server.tar.gz\",\"sizeMb\":$CSSIZE},\"distros\":$json}" > "$A/manifest.json"
+echo "{\"distros\":$json}" > "$A/manifest.json"
 cat "$A/manifest.json"
 
-# ---------- HP 32-bit (armhf): hanya rootfs, tanpa code-server ----------
+# ---------- HP 32-bit (armhf) ----------
 echo "== rootfs armhf (linuxcontainers.org) =="
 entries32=()
 for item in "${list[@]}"; do
@@ -95,7 +87,7 @@ for item in "${list[@]}"; do
 done
 if [ ${#entries32[@]} -gt 0 ]; then
   json32=$(IFS=,; echo "[${entries32[*]}]")
-  echo "{\"codeServer\":{\"version\":\"\",\"file\":\"\",\"sizeMb\":0},\"distros\":$json32}" > "$A/manifest-armhf.json"
+  echo "{\"distros\":$json32}" > "$A/manifest-armhf.json"
   cat "$A/manifest-armhf.json"
 else
   echo "PERINGATAN: tidak ada rootfs armhf, HP 32-bit belum bisa dipakai"

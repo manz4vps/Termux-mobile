@@ -1,13 +1,11 @@
 package com.vsmobile
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -15,27 +13,47 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.SeekBar
-import android.widget.TextView
 import android.widget.Toast
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
-/** Layar terminal: shell bash di dalam rootfs lewat proot, tanpa code-server. */
-class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) {
+/** Daftar sesi terminal. Tetap hidup selama proses app hidup (walau Activity dibuat ulang). */
+object TermStore {
+    class Entry(val id: Int) { @Volatile var session: TerminalSession? = null }
 
-    companion object {
-        @Volatile private var session: TerminalSession? = null
-        fun kill() { session?.finishIfRunning(); session = null }
+    val entries = mutableListOf<Entry>()
+    private var next = 1
+
+    fun add(): Entry { val e = Entry(next++); entries.add(e); return e }
+
+    fun remove(e: Entry) {
+        e.session?.finishIfRunning()
+        e.session = null
+        entries.remove(e)
     }
 
+    fun killAll() {
+        entries.forEach { it.session?.finishIfRunning(); it.session = null }
+        entries.clear()
+        next = 1
+    }
+}
+
+/** Satu tab terminal: bash di dalam rootfs lewat proot. */
+class TerminalScreen(
+    private val act: Activity,
+    val entry: TermStore.Entry,
+    private val onExit: (TerminalScreen) -> Unit
+) {
     private val prefs = act.getSharedPreferences("vs", Context.MODE_PRIVATE)
     private val density = act.resources.displayMetrics.density
     private fun dp(v: Int) = (v * density).toInt()
 
     private lateinit var tv: TerminalView
+    lateinit var root: View
+        private set
     private var ctrl = false
     private var alt = false
     private var ctrlBtn: Button? = null
@@ -43,18 +61,20 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
     private var lastStart = 0L
     private var fontSp = prefs.getInt("termFont", 13)
 
+    val title get() = "Terminal ${entry.id}"
+
     // ---------- Session ----------
     private val sessionClient = object : TerminalSessionClient {
         override fun onTextChanged(changedSession: TerminalSession) { tv.onScreenUpdated() }
         override fun onTitleChanged(changedSession: TerminalSession) {}
         override fun onSessionFinished(finishedSession: TerminalSession) {
             act.runOnUiThread {
-                if (session !== finishedSession) return@runOnUiThread
-                session = null
+                if (entry.session !== finishedSession) return@runOnUiThread
+                entry.session = null
                 if (System.currentTimeMillis() - lastStart < 3000) {
-                    Toast.makeText(act, "Shell langsung berhenti. Buka menu ⋮ lalu pilih Sesi baru.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(act, "Shell langsung berhenti. Cek distro di Setelan, lalu tutup dan buat terminal baru.", Toast.LENGTH_LONG).show()
                 } else {
-                    attach(newSession())
+                    onExit(this@TerminalScreen)
                 }
             }
         }
@@ -65,7 +85,7 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
         override fun onPasteTextFromClipboard(s: TerminalSession?) {
             val cm = act.getSystemService(ClipboardManager::class.java)
             val t = cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString()
-            if (!t.isNullOrEmpty()) session?.emulator?.paste(t)
+            if (!t.isNullOrEmpty()) entry.session?.emulator?.paste(t)
         }
         override fun onBell(s: TerminalSession) {}
         override fun onColorsChanged(s: TerminalSession) { tv.onScreenUpdated() }
@@ -86,7 +106,7 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
             cmd[0], act.filesDir.path, cmd.toTypedArray(),
             Proot.env(act).toTypedArray(), 4000, sessionClient
         )
-        session = s
+        entry.session = s
         lastStart = System.currentTimeMillis()
         return s
     }
@@ -97,7 +117,8 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
     }
 
     fun restart() {
-        kill()
+        entry.session?.finishIfRunning()
+        entry.session = null
         attach(newSession())
     }
 
@@ -105,16 +126,19 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
     private fun setCtrl(on: Boolean) { ctrl = on; paint(ctrlBtn, on) }
     private fun setAlt(on: Boolean) { alt = on; paint(altBtn, on) }
     private fun paint(b: Button?, on: Boolean) {
-        (b?.background as? GradientDrawable)?.setColor(Color.parseColor(if (on) "#0e639c" else "#2d2d2d"))
+        (b?.background as? GradientDrawable)?.setColor(Color.parseColor(if (on) Ui.ACCENT else Ui.CHIP))
     }
 
     private fun send(s: String) {
         val b = s.toByteArray()
-        session?.write(b, 0, b.size)
+        entry.session?.write(b, 0, b.size)
     }
 
+    /** Kirim perintah + Enter ke terminal ini. */
+    fun run(cmd: String) = send(cmd + "\n")
+
     private fun arrow(c: Char) {
-        val app = session?.emulator?.isCursorKeysApplicationMode ?: false
+        val app = entry.session?.emulator?.isCursorKeysApplicationMode ?: false
         send(if (app) "\u001bO$c" else "\u001b[$c")
     }
 
@@ -123,12 +147,18 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
         act.getSystemService(InputMethodManager::class.java).showSoftInput(tv, 0)
     }
 
-    private fun changeFont(bigger: Boolean) {
-        fontSp = (fontSp + if (bigger) 1 else -1).coerceIn(8, 28)
-        applyFont()
+    fun onShown() {
+        refreshFont()
+        tv.post { showKeyboard() }
     }
 
-    private fun applyFont() {
+    fun refreshFont() {
+        fontSp = prefs.getInt("termFont", 13)
+        tv.setTextSize((fontSp * density).toInt())
+    }
+
+    private fun changeFont(bigger: Boolean) {
+        fontSp = (fontSp + if (bigger) 1 else -1).coerceIn(8, 28)
         prefs.edit().putInt("termFont", fontSp).apply()
         tv.setTextSize((fontSp * density).toInt())
     }
@@ -167,7 +197,7 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
         text = label; isAllCaps = false; textSize = 13f; setTextColor(Color.WHITE)
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = GradientDrawable().apply { setColor(Color.parseColor("#2d2d2d")); cornerRadius = dp(6).toFloat() }
+        background = GradientDrawable().apply { setColor(Color.parseColor(Ui.CHIP)); cornerRadius = dp(6).toFloat() }
         setOnClickListener { onClick() }
     }
 
@@ -179,7 +209,7 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
         tv.setBackgroundColor(Color.BLACK)
         tv.setTextSize((fontSp * density).toInt())
 
-        val existing = session
+        val existing = entry.session
         val s = if (existing != null && existing.isRunning) {
             existing.updateTerminalSessionClient(sessionClient); existing
         } else newSession()
@@ -190,7 +220,6 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         fun add(b: Button) = keys.addView(b, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), 0, dp(3), 0) })
-        add(key("⋮") { onMenu() })
         add(key("ESC") { send("\u001b") })
         add(key("TAB") { send("\t") })
         ctrlBtn = key("CTRL") { setCtrl(!ctrl) }; add(ctrlBtn!!)
@@ -203,42 +232,14 @@ class TerminalScreen(private val act: Activity, private val onMenu: () -> Unit) 
 
         val scroll = HorizontalScrollView(act).apply {
             addView(keys); isHorizontalScrollBarEnabled = false
-            setBackgroundColor(Color.parseColor("#1a1a1a"))
+            setBackgroundColor(Color.parseColor(Ui.PANEL))
         }
-        val root = LinearLayout(act).apply {
+        root = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
-            fitsSystemWindows = true
             addView(tv, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(scroll, LinearLayout.LayoutParams(-1, -2))
         }
-        tv.post { showKeyboard() }
         return root
-    }
-
-    fun showFontDialog() {
-        val label = TextView(act).apply { textSize = 20f; gravity = Gravity.CENTER; text = "$fontSp" }
-        val bar = SeekBar(act).apply {
-            max = 20; progress = fontSp - 8
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                    label.text = "${8 + p}"
-                    if (fromUser) { fontSp = 8 + p; applyFont() }
-                }
-                override fun onStartTrackingTouch(sb: SeekBar) {}
-                override fun onStopTrackingTouch(sb: SeekBar) {}
-            })
-        }
-        val box = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(16), dp(24), dp(8))
-            addView(label); addView(bar)
-            addView(TextView(act).apply {
-                text = "Kamu juga bisa cubit layar (pinch) untuk zoom."
-                textSize = 12f; setPadding(0, dp(8), 0, 0)
-            })
-        }
-        AlertDialog.Builder(act).setTitle("Ukuran font").setView(box)
-            .setPositiveButton("OK", null).show()
     }
 }

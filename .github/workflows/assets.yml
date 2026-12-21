@@ -1,4 +1,4 @@
-name: Build Assets (rootfs + code-server)
+name: Build Assets (rootfs)
 
 on:
   workflow_dispatch:
@@ -20,11 +20,11 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           df -h /
 
-      - name: Unduh code-server dan rootfs
+      - name: Unduh rootfs
         run: bash scripts/fetch-rootfs.sh
 
       - name: Upload ke release "assets" (dipakai app untuk download)
         run: |
           gh release view assets >/dev/null 2>&1 || \
-            gh release create assets --prerelease --title assets --notes "Rootfs dan code-server yang diunduh oleh app. Jangan dihapus."
+            gh release create assets --prerelease --title assets --notes "Rootfs yang diunduh oleh app. Jangan dihapus."
           gh release upload assets dist/* --clobber
