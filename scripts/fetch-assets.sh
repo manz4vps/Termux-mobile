@@ -13,7 +13,7 @@ curl -fsSL --retry 3 "$T/dists/stable/main/binary-aarch64/Packages" -o "$W/Packa
 pkgfile() {
   awk -v p="$1" 'BEGIN{RS="";FS="\n"} {n="";f="";for(i=1;i<=NF;i++){if($i~/^Package: /)n=substr($i,10);if($i~/^Filename: /)f=substr($i,11)} if(n==p){print f;exit}}' "$W/Packages"
 }
-for p in proot libtalloc; do
+for p in proot libtalloc libandroid-shmem; do
   f=$(pkgfile "$p"); f=${f#./}
   [ -n "$f" ] || { echo "paket $p tidak ketemu"; exit 1; }
   curl -fsSL --retry 3 "$T/$f" -o "$W/$p.deb"
@@ -26,6 +26,10 @@ TL=$(find "$W/x" -name 'libtalloc.so.2' | head -1)
 cp -L "$P"  "$J/libproot.so"
 cp -L "$L"  "$J/libproot-loader.so"
 cp -L "$TL" "$J/libtalloc.so"
+SH=$(find "$W/x" -name 'libandroid-shmem.so' | head -1)
+[ -n "$SH" ] || { echo "libandroid-shmem.so tidak ketemu"; exit 1; }
+cp -L "$SH" "$J/libandroid-shmem.so"
+readelf -d "$J/libandroid-shmem.so" | grep -E 'NEEDED' || true
 patchelf --replace-needed libtalloc.so.2 libtalloc.so "$J/libproot.so"
 patchelf --remove-rpath "$J/libproot.so" || true
 chmod 755 "$J"/*.so
@@ -39,10 +43,8 @@ ls -lh "$A/code-server.tar.gz"
 
 echo "== rootfs Ubuntu/Debian arm64 (linuxcontainers.org) =="
 list=(
-  "ubuntu|focal|Ubuntu 20.04"
   "ubuntu|jammy|Ubuntu 22.04"
   "ubuntu|noble|Ubuntu 24.04"
-  "debian|bullseye|Debian 11"
   "debian|bookworm|Debian 12"
   "debian|trixie|Debian 13"
 )
@@ -60,6 +62,32 @@ for item in "${list[@]}"; do
   echo "$label: ${size} MB"
   entries+=("{\"id\":\"$os-$code\",\"label\":\"$label\",\"file\":\"rootfs-$os-$code.tar.xz\",\"sizeMb\":$size}")
 done
+
+# Ubuntu 20.04 dari ubuntu-base resmi (tar.gz -> diubah ke tar.xz)
+echo "== Ubuntu 20.04 (ubuntu-base resmi) =="
+UB=https://cdimage.ubuntu.com/ubuntu-base/releases/20.04/release/
+fn=$(curl -fsSL --retry 3 "$UB" | grep -oE 'ubuntu-base-20\.04\.[0-9]+-base-arm64\.tar\.gz' | sort -uV | tail -1 || true)
+if [ -n "$fn" ] && curl -fL --retry 3 -o "$W/ub20.tar.gz" "$UB$fn"; then
+  gzip -dc "$W/ub20.tar.gz" | xz -T0 -6 > "$A/rootfs-ubuntu-focal.tar.xz"
+  size=$(( $(stat -c%s "$A/rootfs-ubuntu-focal.tar.xz") / 1048576 ))
+  echo "Ubuntu 20.04: ${size} MB"
+  entries+=("{\"id\":\"ubuntu-focal\",\"label\":\"Ubuntu 20.04\",\"file\":\"rootfs-ubuntu-focal.tar.xz\",\"sizeMb\":$size}")
+else
+  echo "PERINGATAN: Ubuntu 20.04 dilewati"
+fi
+
+# Debian 11 dari image Docker resmi (diekspor, tidak dijalankan)
+echo "== Debian 11 (docker debian:bullseye-slim arm64) =="
+if docker pull --platform linux/arm64 debian:bullseye-slim >/dev/null \
+   && cid=$(docker create --platform linux/arm64 debian:bullseye-slim /bin/true) \
+   && docker export "$cid" | xz -T0 -6 > "$A/rootfs-debian-bullseye.tar.xz"; then
+  docker rm "$cid" >/dev/null || true
+  size=$(( $(stat -c%s "$A/rootfs-debian-bullseye.tar.xz") / 1048576 ))
+  echo "Debian 11: ${size} MB"
+  entries+=("{\"id\":\"debian-bullseye\",\"label\":\"Debian 11\",\"file\":\"rootfs-debian-bullseye.tar.xz\",\"sizeMb\":$size}")
+else
+  echo "PERINGATAN: Debian 11 dilewati"
+fi
 [ ${#entries[@]} -gt 0 ] || { echo "tidak ada rootfs yang berhasil"; exit 1; }
 json=$(IFS=,; echo "[${entries[*]}]")
 echo "$json" > "$A/distros.json"
