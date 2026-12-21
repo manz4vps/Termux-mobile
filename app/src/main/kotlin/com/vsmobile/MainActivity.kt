@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.net.HttpURLConnection
@@ -195,10 +196,12 @@ class MainActivity : Activity() {
         w.settings.domStorageEnabled = true
         w.settings.mediaPlaybackRequiresUserGesture = false
         w.settings.allowFileAccess = false
+        w.settings.useWideViewPort = true
         w.webChromeClient = WebChromeClient()
         w.webViewClient = object : WebViewClient() {
             override fun onPageFinished(v: WebView, url: String) {
                 if (loading.parent != null) root.removeView(loading)
+                applyZoom(v)
                 if (url.contains("/login")) {
                     if (loginTries++ < 3) v.evaluateJavascript(
                         "(function(){var p=document.querySelector('input[type=password]');" +
@@ -239,7 +242,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("Restart server", "Ganti distro", "Cek update", "Lihat log")
+        val items = arrayOf("Restart server", "Ganti distro", "Cek update", "Lihat log", "Zoom tampilan")
         AlertDialog.Builder(this).setItems(items) { _, w ->
             when (w) {
                 0 -> {
@@ -256,8 +259,61 @@ class MainActivity : Activity() {
                     }
                 }.start()
                 3 -> showLog("Log server")
+                4 -> showZoomDialog()
             }
         }.show()
+    }
+
+    // ---------- Zoom ----------
+    private fun zoomPct() = getSharedPreferences("vs", MODE_PRIVATE).getInt("zoom", 100)
+
+    /** Zoom lewat meta viewport: <100% = tampilan lebih kecil (layout lebih lebar), >100% = lebih besar. */
+    private fun applyZoom(v: WebView? = web) {
+        val w = v ?: return
+        val s = zoomPct() / 100.0
+        val widthDp = Math.round(resources.displayMetrics.widthPixels / resources.displayMetrics.density / s)
+        val content = "width=$widthDp,initial-scale=$s,minimum-scale=$s,maximum-scale=$s,user-scalable=no"
+        w.evaluateJavascript(
+            "(function(){var m=document.querySelector('meta[name=viewport]');" +
+                "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}" +
+                "m.setAttribute('content','$content');" +
+                "window.dispatchEvent(new Event('resize'));})()", null)
+    }
+
+    private fun showZoomDialog() {
+        val minPct = 40; val stepPct = 5
+        val label = TextView(this).apply { textSize = 20f; gravity = Gravity.CENTER; text = "${zoomPct()}%" }
+        val bar = SeekBar(this).apply {
+            max = (150 - minPct) / stepPct
+            progress = (zoomPct() - minPct) / stepPct
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                    val pct = minPct + p * stepPct
+                    label.text = "$pct%"
+                    if (fromUser) {
+                        getSharedPreferences("vs", MODE_PRIVATE).edit().putInt("zoom", pct).apply()
+                        applyZoom()
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {}
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), dp(8))
+            addView(label); addView(bar)
+            addView(TextView(this@MainActivity).apply {
+                text = "Geser ke kiri = tampilan lebih kecil, ke kanan = lebih besar."
+                textSize = 12f; setPadding(0, dp(8), 0, 0)
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Zoom tampilan").setView(box)
+            .setNeutralButton("Reset 100%") { _, _ ->
+                getSharedPreferences("vs", MODE_PRIVATE).edit().putInt("zoom", 100).apply()
+                applyZoom()
+            }
+            .setPositiveButton("OK", null).show()
     }
 
     private fun showLog(title: String) {

@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 
 class Installer(private val ctx: Context) {
@@ -57,17 +58,36 @@ class Installer(private val ctx: Context) {
         progress("Selesai", 100)
     }
 
+    private fun mb(b: Long) = String.format(Locale.US, "%.2f MB", b / 1048576.0)
+
+    private fun dur(sec: Long) = when {
+        sec >= 3600 -> "${sec / 3600}j ${sec % 3600 / 60}m"
+        sec >= 60 -> "${sec / 60}m ${sec % 60}s"
+        else -> "${sec}s"
+    }
+
     private fun fetch(title: String, file: String, dest: File, progress: (String, Int) -> Unit) {
-        var last = -1
         progress("$title...", 0)
+        var lastT = 0L
+        var lastB = -1L
+        var ema = 0.0
         Net.download(Net.baseUrl() + file, dest) { have, total ->
-            if (total > 0) {
-                val pct = (have * 100 / total).toInt()
-                if (pct != last) {
-                    last = pct
-                    progress("$title... ${have / 1048576} / ${total / 1048576} MB", pct)
-                }
-            }
+            val now = System.nanoTime()
+            if (lastB < 0) { lastB = have; lastT = now; return@download }
+            val dt = (now - lastT) / 1e9
+            val finished = total > 0 && have >= total
+            if (dt < 0.5 && !finished) return@download
+            if (dt <= 0.0) return@download
+            val inst = (have - lastB) / dt
+            ema = if (ema == 0.0) inst else ema * 0.6 + inst * 0.4
+            lastT = now; lastB = have
+            val pct = if (total > 0) (have * 100 / total).toInt() else 0
+            val sizeLine = if (total > 0) "${mb(have)} / ${mb(total)}" else mb(have)
+            val speedLine = if (ema > 1.0) {
+                val sp = String.format(Locale.US, "%.1f MB/s", ema / 1048576.0)
+                if (total > have) "$sp  •  ${dur(((total - have) / ema).toLong())}" else sp
+            } else "menghitung kecepatan..."
+            progress("$title...\n$sizeLine\n$speedLine", pct)
         }
     }
 
