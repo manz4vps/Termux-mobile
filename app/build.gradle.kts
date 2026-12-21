@@ -16,7 +16,7 @@ android {
         targetSdk = 34
         versionCode = vCode
         versionName = "b$vCode"
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         buildConfigField("String", "GH_REPO", "\"$ghRepo\"")
     }
 
@@ -60,4 +60,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.apache.commons:commons-compress:1.26.2")
     implementation("org.tukaani:xz:1.9")
+    implementation("com.github.termux.termux-app:terminal-view:v0.118.0")
+    implementation("com.github.termux.termux-app:terminal-emulator:v0.118.0")
 }

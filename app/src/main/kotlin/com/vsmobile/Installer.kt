@@ -25,7 +25,9 @@ class Installer(private val ctx: Context) {
 
     fun ready() = installedId() != null && codeServerPresent()
 
-    fun install(m: AssetManifest, d: Distro, progress: (String, Int) -> Unit) {
+    fun rootfsReady() = installedId() != null
+
+    fun install(m: AssetManifest, d: Distro, withCs: Boolean, progress: (String, Int) -> Unit) {
         idFile.delete()
         progress("Menghapus distro lama...", 0)
         Extractor.rmrf(rootfs)
@@ -34,19 +36,12 @@ class Installer(private val ctx: Context) {
         val keep = setOf(d.file, d.file + ".part", m.csFile, m.csFile + ".part")
         dl.listFiles()?.forEach { if (it.name !in keep) it.delete() }
 
-        val needCs = !codeServerUpToDate(m)
+        val needCs = withCs && !codeServerUpToDate(m)
         val need = d.sizeMb * 1048576L + 900_000_000L + (if (needCs) m.csSizeMb * 2 * 1048576L else 0L)
         if (ctx.filesDir.usableSpace < need)
             throw IOException("Storage kurang. Butuh sekitar ${need / 1048576} MB kosong.")
 
-        if (needCs) {
-            val f = File(dl, m.csFile)
-            fetch("Mengunduh code-server", m.csFile, f, progress)
-            Extractor.rmrf(codeServer)
-            extract("Ekstrak code-server", f, codeServer, 1, false, progress)
-            csMarker.writeText(m.csVersion)
-            f.delete()
-        }
+        if (needCs) fetchCodeServer(m, progress)
 
         val rf = File(dl, d.file)
         fetch("Mengunduh ${d.label}", d.file, rf, progress)
@@ -56,6 +51,25 @@ class Installer(private val ctx: Context) {
         prepareRootfs(d)
         idFile.writeText(d.id)
         progress("Selesai", 100)
+    }
+
+    /** Pasang code-server saja (rootfs sudah ada), dipakai saat pindah dari mode Terminal ke VS Code. */
+    fun installCodeServer(m: AssetManifest, progress: (String, Int) -> Unit) {
+        dl.mkdirs()
+        val need = m.csSizeMb * 2 * 1048576L + 300_000_000L
+        if (ctx.filesDir.usableSpace < need)
+            throw IOException("Storage kurang. Butuh sekitar ${need / 1048576} MB kosong.")
+        fetchCodeServer(m, progress)
+        progress("Selesai", 100)
+    }
+
+    private fun fetchCodeServer(m: AssetManifest, progress: (String, Int) -> Unit) {
+        val f = File(dl, m.csFile)
+        fetch("Mengunduh code-server", m.csFile, f, progress)
+        Extractor.rmrf(codeServer)
+        extract("Ekstrak code-server", f, codeServer, 1, false, progress)
+        csMarker.writeText(m.csVersion)
+        f.delete()
     }
 
     private fun mb(b: Long) = String.format(Locale.US, "%.2f MB", b / 1048576.0)

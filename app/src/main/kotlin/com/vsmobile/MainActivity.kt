@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
@@ -37,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var installer: Installer
     private val ui = Handler(Looper.getMainLooper())
     private var web: WebView? = null
+    private var term: TerminalScreen? = null
+    private var storagePromptShown = false
     private var loginTries = 0
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -45,7 +48,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         installer = Installer(this)
         askPermissions()
-        if (installer.ready()) startServer() else showPicker()
+        start()
         Thread { Updater.check()?.let { info -> ui.post { offerUpdate(info) } } }.start()
     }
 
@@ -59,6 +62,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) {
             if (!Environment.isExternalStorageManager()) {
                 sp.edit().putBoolean("askedStorage", true).apply()
+                storagePromptShown = true
                 Toast.makeText(this, "Aktifkan 'Izinkan akses semua file' supaya bisa buka file lokal", Toast.LENGTH_LONG).show()
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
@@ -66,13 +70,124 @@ class MainActivity : Activity() {
             }
         } else {
             sp.edit().putBoolean("askedStorage", true).apply()
+            storagePromptShown = true
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
         }
     }
 
+    // ---------- Background / baterai ----------
+    override fun onResume() {
+        super.onResume()
+        if (storagePromptShown) { storagePromptShown = false; return }   // tunggu layar izin file selesai dulu
+        val sp = getSharedPreferences("vs", MODE_PRIVATE)
+        if (sp.getBoolean("askedBattery", false)) return
+        sp.edit().putBoolean("askedBattery", true).apply()
+        if (!getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) openBatterySettings()
+    }
+
+    private fun openBatterySettings() {
+        val pm = getSystemService(PowerManager::class.java)
+        try {
+            if (pm.isIgnoringBatteryOptimizations(packageName)) {
+                Toast.makeText(this, "Sudah dikecualikan dari penghemat baterai", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } else {
+                Toast.makeText(this, "Pilih 'Izinkan' supaya VS Mobile tidak dimatikan di background", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            }
+        } catch (_: Exception) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) {}
+        }
+    }
+
+    // ---------- Mode ----------
+    private fun mode(): String? = getSharedPreferences("vs", MODE_PRIVATE).getString("mode", null)
+    private fun setMode(m: String) { getSharedPreferences("vs", MODE_PRIVATE).edit().putString("mode", m).apply() }
+    private fun withCs() = mode() == "vscode"
+
+    private fun start() {
+        if (mode() == null && installer.ready()) setMode("vscode")   // pengguna lama
+        if (!android.os.Process.is64Bit()) setMode("terminal")       // VS Code hanya untuk 64-bit
+        when (mode()) {
+            null -> showModePicker()
+            "terminal" -> if (installer.rootfsReady()) startTerminal() else showPicker()
+            else -> when {
+                installer.ready() -> startServer()
+                installer.rootfsReady() -> ensureCodeServer()
+                else -> showPicker()
+            }
+        }
+    }
+
+    private fun showModePicker() {
+        releaseWeb(); term = null
+        val col = pickerColumn()
+        col.addView(TextView(this).apply { text = "Mau pakai apa?"; textSize = 24f })
+        col.addView(TextView(this).apply {
+            text = "Terminal: Linux (bash) langsung, ringan di RAM. VS Code: editor lengkap lewat code-server, jauh lebih berat."
+            setPadding(0, dp(8), 0, dp(16))
+        })
+        col.addView(Button(this).apply {
+            text = "Terminal saja (ringan)"
+            setOnClickListener { setMode("terminal"); start() }
+        })
+        if (android.os.Process.is64Bit()) col.addView(Button(this).apply {
+            text = "VS Code (code-server, berat)"
+            setOnClickListener { setMode("vscode"); start() }
+        }) else col.addView(TextView(this).apply {
+            text = "VS Code hanya tersedia di HP 64-bit."
+            setPadding(0, dp(8), 0, 0)
+        })
+        if (mode() != null) col.addView(Button(this).apply { text = "Kembali"; setOnClickListener { start() } })
+        setContentView(ScrollView(this).apply { addView(col) })
+    }
+
+    private fun startTerminal() {
+        releaseWeb()
+        startForegroundService(Intent(this, ProotService::class.java).putExtra("terminal", true))
+        val t = TerminalScreen(this) { showMenu() }
+        term = t
+        setContentView(t.build())
+    }
+
+    /** Hentikan tampilan sekarang (server/terminal) sebelum ganti distro atau mode. */
+    private fun leaveCurrent() {
+        releaseWeb()
+        term = null
+        TerminalScreen.kill()
+        stopService(Intent(this, ProotService::class.java))
+    }
+
+    private fun showProgress(): Pair<TextView, ProgressBar> {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val tv = TextView(this).apply { textSize = 16f; text = "Menyiapkan..." }
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(96), dp(24), dp(24))
+            addView(tv); addView(pb)
+        })
+        return tv to pb
+    }
+
+    private fun ensureCodeServer() {
+        releaseWeb(); term = null
+        val (tv, pb) = showProgress()
+        Thread {
+            try {
+                val m = fetchManifest()
+                if (!installer.codeServerUpToDate(m))
+                    installer.installCodeServer(m) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
+                ui.post { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); start() }
+            } catch (e: Throwable) {
+                ui.post { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); renderPickerError(e) }
+            }
+        }.start()
+    }
+
     // ---------- Pilih distro ----------
     private fun showPicker() {
-        releaseWeb()
+        releaseWeb(); term = null
         setContentView(TextView(this).apply {
             text = "Memuat daftar distro..."; textSize = 16f
             setPadding(dp(24), dp(96), dp(24), dp(24))
@@ -100,14 +215,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(16))
         })
         col.addView(Button(this).apply { text = "Coba lagi"; setOnClickListener { showPicker() } })
-        if (installer.ready()) col.addView(Button(this).apply { text = "Kembali"; setOnClickListener { startServer() } })
+        if (installer.rootfsReady()) col.addView(Button(this).apply { text = "Kembali"; setOnClickListener { start() } })
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
     private fun renderPicker(m: AssetManifest) {
         val col = pickerColumn()
         col.addView(TextView(this).apply { text = "Pilih distro Linux"; textSize = 24f })
-        val csNote = if (installer.codeServerUpToDate(m)) "" else " Download pertama juga mengambil code-server (~${m.csSizeMb} MB)."
+        val csNote = if (!withCs() || installer.codeServerUpToDate(m)) "" else " Download pertama juga mengambil code-server (~${m.csSizeMb} MB)."
         col.addView(TextView(this).apply {
             text = "Distro diunduh dari internet saat dipilih, lalu otomatis diekstrak dan arsipnya dihapus.$csNote Project, /sdcard, settings & extension tidak ikut terhapus saat ganti distro."
             setPadding(0, dp(8), 0, dp(16))
@@ -118,9 +233,9 @@ class MainActivity : Activity() {
                 setOnClickListener { confirmInstall(m, d) }
             })
         }
-        if (installer.ready()) col.addView(Button(this).apply {
+        if (installer.rootfsReady()) col.addView(Button(this).apply {
             text = "Kembali"
-            setOnClickListener { startServer() }
+            setOnClickListener { start() }
         })
         setContentView(ScrollView(this).apply { addView(col) })
     }
@@ -129,7 +244,7 @@ class MainActivity : Activity() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val metered = try { cm.isActiveNetworkMetered } catch (_: Exception) { false }
         val sb = StringBuilder("Download sekitar ${d.sizeMb} MB")
-        if (!installer.codeServerUpToDate(m)) sb.append(" + code-server ${m.csSizeMb} MB")
+        if (withCs() && !installer.codeServerUpToDate(m)) sb.append(" + code-server ${m.csSizeMb} MB")
         sb.append(".")
         if (metered) sb.append("\n\nKamu sedang pakai data seluler.")
         if (installer.installedId() != null)
@@ -144,19 +259,13 @@ class MainActivity : Activity() {
 
     private fun doInstall(m: AssetManifest, d: Distro) {
         stopService(Intent(this, ProotService::class.java))
-        releaseWeb()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val tv = TextView(this).apply { textSize = 16f; text = "Menyiapkan..." }
-        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(96), dp(24), dp(24))
-            addView(tv); addView(pb)
-        })
+        TerminalScreen.kill()
+        releaseWeb(); term = null
+        val (tv, pb) = showProgress()
         Thread {
             try {
-                installer.install(m, d) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
-                ui.post { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); startServer() }
+                installer.install(m, d, withCs()) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
+                ui.post { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); start() }
             } catch (e: Throwable) {
                 ui.post {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -242,26 +351,36 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("Restart server", "Ganti distro", "Cek update", "Lihat log", "Zoom tampilan")
-        AlertDialog.Builder(this).setItems(items) { _, w ->
-            when (w) {
-                0 -> {
-                    releaseWeb()
-                    stopService(Intent(this, ProotService::class.java))
-                    ui.postDelayed({ startServer() }, 2000)
-                }
-                1 -> { releaseWeb(); stopService(Intent(this, ProotService::class.java)); showPicker() }
-                2 -> Thread {
-                    val info = Updater.check()
-                    ui.post {
-                        if (info != null) offerUpdate(info)
-                        else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
-                    }
-                }.start()
-                3 -> showLog("Log server")
-                4 -> showZoomDialog()
+        val acts = mutableListOf<Pair<String, () -> Unit>>()
+        if (mode() == "terminal") {
+            acts += "Sesi baru" to { term?.restart(); Unit }
+            acts += "Ukuran font" to { term?.showFontDialog(); Unit }
+        } else {
+            acts += "Restart server" to {
+                releaseWeb()
+                stopService(Intent(this, ProotService::class.java))
+                ui.postDelayed({ startServer() }, 2000)
+                Unit
             }
-        }.show()
+            acts += "Zoom tampilan" to { showZoomDialog() }
+            acts += "Lihat log" to { showLog("Log server") }
+        }
+        acts += "Ganti distro" to { leaveCurrent(); showPicker() }
+        acts += "Ganti mode" to { leaveCurrent(); showModePicker() }
+        acts += "Baterai & background" to { openBatterySettings() }
+        acts += "Cek update" to {
+            Thread {
+                val info = Updater.check()
+                ui.post {
+                    if (info != null) offerUpdate(info)
+                    else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
+                }
+            }.start()
+            Unit
+        }
+        AlertDialog.Builder(this)
+            .setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }
+            .show()
     }
 
     // ---------- Zoom ----------

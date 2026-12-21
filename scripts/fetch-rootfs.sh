@@ -76,4 +76,29 @@ fi
 json=$(IFS=,; echo "[${entries[*]}]")
 echo "{\"codeServer\":{\"version\":\"$CSV\",\"file\":\"code-server.tar.gz\",\"sizeMb\":$CSSIZE},\"distros\":$json}" > "$A/manifest.json"
 cat "$A/manifest.json"
+
+# ---------- HP 32-bit (armhf): hanya rootfs, tanpa code-server ----------
+echo "== rootfs armhf (linuxcontainers.org) =="
+entries32=()
+for item in "${list[@]}"; do
+  IFS='|' read -r os code label <<< "$item"
+  base="https://images.linuxcontainers.org/images/$os/$code/armhf/default/"
+  dirs=$(curl -fsSL --retry 3 "$base" | grep -oE 'href="[0-9]{8}_[0-9]{2}[^"]*/"' | sed -E 's/^href="//; s/"$//' | sort | tail -n 4 | sort -r || true)
+  out="$A/rootfs-$os-$code-armhf.tar.xz"; ok=0
+  for d in $dirs; do
+    if curl -fL --retry 3 --retry-delay 5 -o "$out" "${base}${d}rootfs.tar.xz"; then ok=1; break; fi
+  done
+  if [ "$ok" != 1 ]; then echo "PERINGATAN: $label armhf gagal diunduh, dilewati"; continue; fi
+  size=$(( $(stat -c%s "$out") / 1048576 ))
+  echo "$label armhf: ${size} MB"
+  entries32+=("{\"id\":\"$os-$code\",\"label\":\"$label\",\"file\":\"rootfs-$os-$code-armhf.tar.xz\",\"sizeMb\":$size}")
+done
+if [ ${#entries32[@]} -gt 0 ]; then
+  json32=$(IFS=,; echo "[${entries32[*]}]")
+  echo "{\"codeServer\":{\"version\":\"\",\"file\":\"\",\"sizeMb\":0},\"distros\":$json32}" > "$A/manifest-armhf.json"
+  cat "$A/manifest-armhf.json"
+else
+  echo "PERINGATAN: tidak ada rootfs armhf, HP 32-bit belum bisa dipakai"
+fi
+
 echo "== selesai =="; du -sh "$A"

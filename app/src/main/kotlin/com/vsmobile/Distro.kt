@@ -13,7 +13,7 @@ data class AssetManifest(
 
 fun fetchManifest(): AssetManifest {
     if (BuildConfig.GH_REPO.isEmpty()) throw java.io.IOException("Repo GitHub tidak diset di build")
-    val j = JSONObject(Net.fetchText(Net.baseUrl() + "manifest.json"))
+    val j = JSONObject(Net.fetchText(Net.baseUrl() + (if (android.os.Process.is64Bit()) "manifest.json" else "manifest-armhf.json")))
     val cs = j.getJSONObject("codeServer")
     val a = j.getJSONArray("distros")
     val list = (0 until a.length()).map {

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.os.PowerManager
 import java.io.File
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
@@ -33,9 +34,12 @@ class ProotService : Service() {
         }
     }
 
+    private var wl: PowerManager.WakeLock? = null
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
+        val terminal = i?.getBooleanExtra("terminal", false) == true
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("vs", "Server", NotificationManager.IMPORTANCE_LOW))
         val pi = PendingIntent.getActivity(
@@ -43,7 +47,7 @@ class ProotService : Service() {
         )
         val n = Notification.Builder(this, "vs")
             .setContentTitle("VS Mobile")
-            .setContentText("code-server jalan di localhost:8080")
+            .setContentText(if (terminal) "Terminal aktif" else "code-server jalan di localhost:8080")
             .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -52,6 +56,12 @@ class ProotService : Service() {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, n)
 
+        if (wl == null) {
+            wl = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vsmobile:run")
+                .apply { setReferenceCounted(false); acquire() }
+        }
+        if (terminal) return START_NOT_STICKY
         if (!isAlive()) Thread { launch() }.start()
         return START_STICKY
     }
@@ -127,6 +137,8 @@ class ProotService : Service() {
     }
 
     override fun onDestroy() {
+        wl?.let { if (it.isHeld) it.release() }
+        wl = null
         val p = proc
         proc = null
         if (p != null) Thread {
