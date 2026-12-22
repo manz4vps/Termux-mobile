@@ -23,7 +23,7 @@ class ProotService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, "run")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
-            .setContentTitle("VS Mobile")
+            .setContentTitle("ManzShell")
             .setContentText("Terminal aktif")
             .setContentIntent(open)
             .setOngoing(true)

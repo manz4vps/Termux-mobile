@@ -1,4 +1,4 @@
-# VS Mobile
+# ManzShell
 
 Terminal Linux (Ubuntu/Debian) di Android lewat proot, tanpa root. Ringan di RAM.
 
@@ -23,6 +23,6 @@ Folder project: `/root/workspace` (di HP: `VSMobile`). Penyimpanan HP: `/sdcard`
 
 ## Biar tidak dimatikan di background
 
-Izinkan "tanpa batasan baterai" untuk VS Mobile (app memintanya sekali, atau lewat Setelan). HP Xiaomi/Oppo/Vivo/Samsung biasanya punya pengaturan tambahan: aktifkan "Autostart" dan kunci app di recent apps.
+Izinkan "tanpa batasan baterai" untuk ManzShell (app memintanya sekali, atau lewat Setelan). HP Xiaomi/Oppo/Vivo/Samsung biasanya punya pengaturan tambahan: aktifkan "Autostart" dan kunci app di recent apps.
 Android 12+: kalau proses sering mati, lewat adb:
 `adb shell settings put global settings_enable_monitor_phantom_procs false`

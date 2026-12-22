@@ -56,7 +56,7 @@ class TermCanvas(ctx: Context) : FrameLayout(ctx) {
         if (e.w == 0) w.applyGeometry()
         val z = TermStore.zoom
         TermStore.camX = width / 2f - (e.x + e.w / 2f) * z
-        TermStore.camY = Ui.dp(context, 46) - e.y * z
+        TermStore.camY = Ui.dp(context, 72) - e.y * z
         relayout()
     }
 

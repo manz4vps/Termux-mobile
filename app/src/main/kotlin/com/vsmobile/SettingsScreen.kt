@@ -23,7 +23,8 @@ class SettingsScreen(
     private val onWakelock: () -> Unit,
     private val onBattery: () -> Unit,
     private val onChangeDistro: () -> Unit,
-    private val onUpdate: () -> Unit
+    private val onUpdate: () -> Unit,
+    private val onTheme: (String) -> Unit
 ) {
     private val prefs = act.getSharedPreferences("vs", Activity.MODE_PRIVATE)
     private fun d(v: Int) = Ui.dp(act, v)
@@ -84,6 +85,14 @@ class SettingsScreen(
 
         // --- Terminal ---
         box.addView(section("TERMINAL"))
+        box.addView(action("Tema: ${Themes.current(act).name}", "Ketuk untuk ganti warna terminal") {
+            val names = Themes.all.map { it.name }.toTypedArray()
+            android.app.AlertDialog.Builder(act).setTitle("Tema terminal")
+                .setSingleChoiceItems(names, names.indexOf(Themes.current(act).name)) { dlg, i ->
+                    dlg.dismiss()
+                    onTheme(names[i])
+                }.show()
+        })
         val fontLabel = TextView(act).apply {
             textSize = 15f; setTextColor(Color.parseColor(Ui.TEXT)); text = "Ukuran font: ${prefs.getInt("termFont", 13)}"
         }
@@ -108,7 +117,7 @@ class SettingsScreen(
             if (on) act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         })
-        box.addView(action("Pengecualian penghemat baterai", "Buka pengaturan supaya VS Mobile tidak dimatikan Android", onBattery))
+        box.addView(action("Pengecualian penghemat baterai", "Buka pengaturan supaya ManzShell tidak dimatikan Android", onBattery))
 
         // --- Penyimpanan ---
         box.addView(section("PENYIMPANAN"))

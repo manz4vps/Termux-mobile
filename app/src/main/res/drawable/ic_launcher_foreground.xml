@@ -1,17 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- kurung kiri < -->
-    <path android:pathData="M43,38 L27,54 L43,70"
-        android:strokeColor="#FFFFFF" android:strokeWidth="7"
-        android:strokeLineCap="round" android:strokeLineJoin="round" />
-    <!-- kurung kanan > -->
-    <path android:pathData="M65,38 L81,54 L65,70"
-        android:strokeColor="#FFFFFF" android:strokeWidth="7"
-        android:strokeLineCap="round" android:strokeLineJoin="round" />
-    <!-- garis miring / -->
-    <path android:pathData="M59,36 L49,72"
-        android:strokeColor="#6CC4FF" android:strokeWidth="6"
-        android:strokeLineCap="round" />
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:pathData="M68,40C64,35 59,33.5 53,33.5C45,33.5 40,38 40,43.5C40,50 47,52 54,54C62,56 68,58.5 68,65C68,70.5 62.5,74.5 54.5,74.5C48,74.5 43,72.5 39.5,68" android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
 </vector>

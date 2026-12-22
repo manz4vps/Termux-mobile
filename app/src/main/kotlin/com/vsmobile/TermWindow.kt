@@ -23,37 +23,42 @@ class TermWindow(
 
     private val ent get() = screen.entry
     private val bg = GradientDrawable()
-    private val maxBtn: TextView
+    private val bar: LinearLayout
+    private val body: FrameLayout
 
     private fun dp(v: Int) = Ui.dp(act, v)
 
-    private fun iconBtn(label: String, onClick: () -> Unit) = TextView(act).apply {
-        text = label; textSize = 14f; setTextColor(Color.parseColor(Ui.MUTED)); gravity = Gravity.CENTER
-        setPadding(dp(11), dp(8), dp(11), dp(8))
+    /** Titik bulat ala jendela sshx, dengan area sentuh yang lebih besar. */
+    private fun dot(color: String, onClick: () -> Unit) = FrameLayout(act).apply {
+        addView(View(act).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor(color)) }
+        }, FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER))
         setOnClickListener { onClick() }
     }
 
     init {
-        bg.setColor(Color.parseColor(Ui.PANEL))
-        bg.cornerRadius = dp(12).toFloat()
-        bg.setStroke(dp(2), Color.parseColor("#2a2a2f"))
+        bg.setColor(Themes.current(act).bg)
+        bg.cornerRadius = dp(10).toFloat()
+        bg.setStroke(dp(1), Color.parseColor("#3f3f46"))
         background = bg
         outlineProvider = ViewOutlineProvider.BACKGROUND
         clipToOutline = true
         elevation = dp(8).toFloat()
+        setPadding(dp(1), dp(1), dp(1), dp(1))
 
         val title = TextView(act).apply {
             text = screen.title; textSize = 12f; setTextColor(Color.parseColor(Ui.TEXT)); maxLines = 1
+            gravity = Gravity.CENTER
         }
-        maxBtn = iconBtn("⤢") { ent.max = !ent.max; applyGeometry() }
-        val bar = LinearLayout(act).apply {
+        bar = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#202024"))
-            setPadding(dp(12), 0, dp(2), 0)
+            setPadding(dp(5), 0, dp(5), 0)
+            addView(dot("#ef4444") { onClose(this@TermWindow) }, LinearLayout.LayoutParams(dp(24), -1))
+            addView(dot("#eab308") { ent.max = false; defaultSize(); applyGeometry() }, LinearLayout.LayoutParams(dp(24), -1))
+            addView(dot("#22c55e") { ent.max = !ent.max; applyGeometry() }, LinearLayout.LayoutParams(dp(24), -1))
             addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(maxBtn)
-            addView(iconBtn("✕") { onClose(this@TermWindow) })
+            addView(View(act), LinearLayout.LayoutParams(dp(72), 1))
         }
 
         // geser jendela lewat judul
@@ -75,7 +80,7 @@ class TermWindow(
             }
         })
 
-        val body = FrameLayout(act)
+        body = FrameLayout(act).apply { setPadding(dp(8), dp(2), dp(8), dp(8)) }
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             addView(bar, LinearLayout.LayoutParams(-1, dp(36)))
@@ -118,23 +123,36 @@ class TermWindow(
     }
 
     fun setActive(on: Boolean) {
-        bg.setStroke(dp(2), Color.parseColor(if (on) Ui.ACCENT else "#2a2a2f"))
+        bg.setStroke(dp(1), Color.parseColor(if (on) "#a1a1aa" else "#3f3f46"))
+    }
+
+    fun applyTheme() {
+        bg.setColor(Themes.current(act).bg)
+        screen.applyTheme()
+        invalidate()
+    }
+
+    private fun defaultSize() {
+        ent.w = (canvas.width * 0.9f).toInt()
+        ent.h = (canvas.fullHeight * 0.4f).toInt()
     }
 
     /** Cari tempat kosong (2 kolom) untuk jendela baru. */
     private fun place() {
         val en = ent
-        en.w = (canvas.width * 0.92f).toInt()
-        en.h = (canvas.fullHeight * 0.7f).toInt()
+        defaultSize()
         val gap = dp(16)
         val others = TermStore.entries.filter { it !== en && it.w > 0 }
+        val left = (canvas.width - en.w) / 2
+        val top = dp(72)
+        // dua baris ke bawah, lalu kolom berikutnya di kanan
         for (slot in 0 until 40) {
-            val x = dp(12) + (slot % 2) * (en.w + gap)
-            val y = dp(46) + (slot / 2) * (en.h + gap)
+            val x = left + (slot / 2) * (en.w + gap)
+            val y = top + (slot % 2) * (en.h + gap)
             val free = others.none { x < it.x + it.w && x + en.w > it.x && y < it.y + it.h && y + en.h > it.y }
             if (free) { en.x = x; en.y = y; return }
         }
-        en.x = dp(12); en.y = dp(46)
+        en.x = left; en.y = top
     }
 
     /** Terapkan posisi/ukuran dunia + kamera (geser & zoom) ke tampilan jendela. */
@@ -166,6 +184,5 @@ class TermWindow(
         pivotX = 0f; pivotY = 0f
         scaleX = z; scaleY = z
         translationX = tx; translationY = ty
-        maxBtn.text = if (en.max) "⤡" else "⤢"
     }
 }

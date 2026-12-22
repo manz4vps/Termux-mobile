@@ -21,6 +21,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -43,8 +44,8 @@ class MainActivity : Activity() {
     private var ports: PortScreen? = null
     private var page = Page.TERM
     private var content: FrameLayout? = null
-    private var pageBtns = mapOf<Page, TextView>()
-    private var pingBadge: TextView? = null
+    private var pageBtns = mapOf<Page, View>()
+    private var pingBadge: ImageView? = null
     @Volatile private var pingOn = false
     private var pingThread: Thread? = null
     private val windows = mutableListOf<TermWindow>()
@@ -61,6 +62,7 @@ class MainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (prefs.getBoolean("keepscreen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         installer = Installer(this)
+        Themes.apply(this)
         askPermissions()
         start()
         Thread {
@@ -113,7 +115,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Sudah dikecualikan dari penghemat baterai", Toast.LENGTH_SHORT).show()
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } else {
-                Toast.makeText(this, "Pilih 'Izinkan' supaya VS Mobile tidak dimatikan di background", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Pilih 'Izinkan' supaya ManzShell tidak dimatikan di background", Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             }
         } catch (_: Exception) {
@@ -160,6 +162,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(FrameLayout(this@MainActivity).apply {
                 addView(cv, FrameLayout.LayoutParams(-1, -1))
+                addView(buildZoomBar(cv), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                    setMargins(0, 0, dp(8), dp(8))
+                })
                 val hint = TextView(this@MainActivity).apply {
                     text = "Tidak ada terminal.\nTekan ＋ di atas untuk membuka yang baru."
                     textSize = 14f; gravity = Gravity.CENTER
@@ -172,54 +177,50 @@ class MainActivity : Activity() {
             addView(buildKeysBar())
         }
 
-        val gap = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(2), 0, dp(2), 0) } }
-        val addBtn = toolBtn("＋", Ui.ACCENT) { addTerminal() }
-        // ketuk sekali lagi untuk kembali ke terminal
-        val filesBtn = toolBtn("📁", Ui.CHIP) { showPage(if (page == Page.FILES) Page.TERM else Page.FILES) }
-        val portsBtn = toolBtn("🔌", Ui.CHIP) { showPage(if (page == Page.PORTS) Page.TERM else Page.PORTS) }
-        val setBtn = toolBtn("⚙", Ui.CHIP) { showPage(if (page == Page.SETTINGS) Page.TERM else Page.SETTINGS) }
+        // toolbar mengambang di tengah atas (ala sshx)
+        val addBtn = iconBtn(R.drawable.ic_add) { addTerminal() }
+        val filesBtn = iconBtn(R.drawable.ic_folder) { showPage(if (page == Page.FILES) Page.TERM else Page.FILES) }
+        val portsBtn = iconBtn(R.drawable.ic_port) { showPage(if (page == Page.PORTS) Page.TERM else Page.PORTS) }
+        val setBtn = iconBtn(R.drawable.ic_gear) { showPage(if (page == Page.SETTINGS) Page.TERM else Page.SETTINGS) }
         pageBtns = mapOf(Page.FILES to filesBtn, Page.PORTS to portsBtn, Page.SETTINGS to setBtn)
+        val wifi = iconBtn(R.drawable.ic_wifi) { showPingDetail() }
+        pingBadge = wifi
 
-        val zoomOut = toolBtn("−", Ui.CHIP) { zoomCanvas(0.8f) }
-        val percent = toolBtn("${(TermStore.zoom * 100).toInt()}%", Ui.CHIP) {
-            if (page != Page.TERM) showPage(Page.TERM)
-            cv.resetView()
-        }
-        val zoomIn = toolBtn("+", Ui.CHIP) { zoomCanvas(1.25f) }
-        cv.onCameraChanged = { percent.text = "${(TermStore.zoom * 100).toInt()}%" }
+        fun divider() = View(this).apply { setBackgroundColor(Color.parseColor("#3f3f46")) }
+        val dividerParams = { LinearLayout.LayoutParams(dp(1), dp(20)).apply { setMargins(dp(6), 0, dp(6), 0) } }
 
-        val badge = TextView(this).apply {
-            text = "● …"; textSize = 11f; setTextColor(Color.parseColor(Ui.MUTED))
-            setPadding(dp(6), dp(8), dp(2), dp(8))
-            setOnClickListener { showPingDetail() }
-        }
-        pingBadge = badge
-
-        val row = LinearLayout(this).apply {
+        val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            addView(addBtn, gap()); addView(filesBtn, gap()); addView(portsBtn, gap()); addView(setBtn, gap())
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
-            addView(zoomOut, gap()); addView(percent, gap()); addView(zoomIn, gap())
-            addView(badge)
-        }
-        // bisa digeser kalau layar terlalu sempit
-        val bar = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = true
-            addView(row)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(8), dp(6))
+            background = Ui.rounded(this@MainActivity, Ui.PANEL, 12).apply { setStroke(dp(1), Color.parseColor("#2a2a2f")) }
+            elevation = dp(12).toFloat()
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_logo)
+                setOnClickListener { showPage(Page.TERM) }
+            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            addView(TextView(this@MainActivity).apply {
+                text = "ManzShell"; textSize = 15f; setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(8), 0, dp(2), 0)
+                setOnClickListener { showPage(Page.TERM) }
+            })
+            addView(divider(), dividerParams())
+            for (b in listOf(addBtn, filesBtn, portsBtn, setBtn)) addView(b, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(divider(), dividerParams())
+            addView(wifi, LinearLayout.LayoutParams(dp(34), dp(34)))
         }
 
         val c = FrameLayout(this)
         content = c
 
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor(Ui.BG))
             fitsSystemWindows = true
-            addView(bar)
-            addView(c, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(c, FrameLayout.LayoutParams(-1, -1))
+            addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(8)
+            })
         })
         showPage(Page.TERM)
         startPing()
@@ -249,6 +250,26 @@ class MainActivity : Activity() {
         cv.post { windows.firstOrNull { it.screen === s }?.let { cv.centerOn(it) } }
     }
 
+    private fun iconBtn(icon: Int, onClick: () -> Unit) = ImageView(this).apply {
+        setImageResource(icon)
+        setColorFilter(Color.parseColor(Ui.TEXT))
+        setPadding(dp(6), dp(6), dp(6), dp(6))
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildZoomBar(cv: TermCanvas): View {
+        val percent = toolBtn("${(TermStore.zoom * 100).toInt()}%", Ui.CHIP) { cv.resetView() }
+        cv.onCameraChanged = { percent.text = "${(TermStore.zoom * 100).toInt()}%" }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            alpha = 0.85f
+            val gap = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(2), 0, dp(2), 0) } }
+            addView(toolBtn("−", Ui.CHIP) { zoomCanvas(0.8f) }, gap())
+            addView(percent, gap())
+            addView(toolBtn("+", Ui.CHIP) { zoomCanvas(1.25f) }, gap())
+        }
+    }
+
     private fun zoomCanvas(factor: Float) {
         if (page != Page.TERM) showPage(Page.TERM)
         val cv = canvas ?: return
@@ -261,23 +282,50 @@ class MainActivity : Activity() {
     }
 
     private fun buildKeysBar(): View {
-        val keys = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+        fun cell() = LinearLayout.LayoutParams(-2, dp(36)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+        fun fixed() = LinearLayout.LayoutParams(dp(44), dp(36)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+        fun line() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val top = line()
+        val bottom = line()
+        top.addView(Ui.chip(this, "ESC") { activeTerm?.send("\u001b") }, cell())
+        top.addView(Ui.chip(this, "TAB") { activeTerm?.send("\t") }, cell())
+        val ctrl = Ui.chip(this, "CTRL") { TermStore.ctrl = !TermStore.ctrl; repaintMods() }
+        val alt = Ui.chip(this, "ALT") { TermStore.alt = !TermStore.alt; repaintMods() }
+        ctrlBtn = ctrl; altBtn = alt
+        top.addView(ctrl, cell()); top.addView(alt, cell())
+        for (c in listOf("-", "/", "|", "~", ":", "_")) bottom.addView(Ui.chip(this, c) { activeTerm?.send(c) }, fixed())
+
+        val others = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(top); addView(bottom)
+            })
         }
-        fun add(b: Button) = keys.addView(b, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), 0, dp(3), 0) })
-        add(Ui.chip(this, "ESC") { activeTerm?.send("\u001b") })
-        add(Ui.chip(this, "TAB") { activeTerm?.send("\t") })
-        ctrlBtn = Ui.chip(this, "CTRL") { TermStore.ctrl = !TermStore.ctrl; repaintMods() }; add(ctrlBtn!!)
-        altBtn = Ui.chip(this, "ALT") { TermStore.alt = !TermStore.alt; repaintMods() }; add(altBtn!!)
-        add(Ui.chip(this, "←") { activeTerm?.arrow('D') })
-        add(Ui.chip(this, "↓") { activeTerm?.arrow('B') })
-        add(Ui.chip(this, "↑") { activeTerm?.arrow('A') })
-        add(Ui.chip(this, "→") { activeTerm?.arrow('C') })
-        for (c in listOf("-", "/", "|", "~", ":", "_")) add(Ui.chip(this, c) { activeTerm?.send(c) })
-        return HorizontalScrollView(this).apply {
-            addView(keys); isHorizontalScrollBarEnabled = false
+
+        // panah ditumpuk: atas di tengah atas; kiri, bawah, kanan di bawahnya
+        val arrowsTop = line().apply {
+            addView(View(this@MainActivity), fixed())
+            addView(Ui.chip(this@MainActivity, "↑") { activeTerm?.arrow('A') }, fixed())
+            addView(View(this@MainActivity), fixed())
+        }
+        val arrowsBottom = line().apply {
+            addView(Ui.chip(this@MainActivity, "←") { activeTerm?.arrow('D') }, fixed())
+            addView(Ui.chip(this@MainActivity, "↓") { activeTerm?.arrow('B') }, fixed())
+            addView(Ui.chip(this@MainActivity, "→") { activeTerm?.arrow('C') }, fixed())
+        }
+        val arrows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(arrowsTop); addView(arrowsBottom)
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.parseColor(Ui.PANEL))
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+            addView(others, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(arrows)
         }
     }
 
@@ -319,6 +367,7 @@ class MainActivity : Activity() {
         val c = content ?: return
         if (p != Page.TERM) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(c.windowToken, 0)
         c.removeAllViews()
+        c.setPadding(0, if (p == Page.TERM) 0 else dp(64), 0, 0)
         val term = activeTerm ?: screens.lastOrNull()?.also { activeTerm = it }
         val v: View = when (p) {
             Page.TERM -> termPage!!
@@ -333,7 +382,7 @@ class MainActivity : Activity() {
             Page.PORTS -> ports!!.onShown()
             else -> {}
         }
-        pageBtns.forEach { (pg, btn) -> btn.background = Ui.rounded(this, if (pg == p) Ui.ACCENT else Ui.CHIP, 10) }
+        pageBtns.forEach { (pg, btn) -> btn.background = if (pg == p) Ui.rounded(this, Ui.ACCENT, 8) else null }
         updateEmptyHint()
     }
 
@@ -356,6 +405,12 @@ class MainActivity : Activity() {
                     else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
                 }
             }.start()
+        },
+        onTheme = { name ->
+            prefs.edit().putString("theme", name).apply()
+            Themes.apply(this)
+            windows.forEach { it.applyTheme() }
+            showPage(Page.SETTINGS)
         }
     ).build()
 
@@ -395,8 +450,7 @@ class MainActivity : Activity() {
             ms < 150 -> Ui.YELLOW
             else -> Ui.RED
         }
-        b.text = if (ms == null) "● --" else "● ${ms}ms"
-        b.setTextColor(Color.parseColor(color))
+        b.setColorFilter(Color.parseColor(color))
     }
 
     private fun showPingDetail() {
@@ -518,7 +572,7 @@ class MainActivity : Activity() {
 
     private fun downloadUpdate(info: Updater.Info) {
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(this, "Izinkan 'install app tidak dikenal' untuk VS Mobile, lalu coba lagi", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Izinkan 'install app tidak dikenal' untuk ManzShell, lalu coba lagi", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }

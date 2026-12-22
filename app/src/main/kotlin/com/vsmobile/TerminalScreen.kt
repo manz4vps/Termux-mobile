@@ -200,12 +200,19 @@ class TerminalScreen(
     }
 
     // ---------- UI ----------
+    fun applyTheme() {
+        entry.session?.emulator?.mColors?.reset()
+        tv.setBackgroundColor(Themes.current(act).bg)
+        tv.onScreenUpdated()
+        tv.invalidate()
+    }
+
     fun build(): View {
         tv = TerminalView(act, null)
         tv.setTerminalViewClient(viewClient)
         tv.isFocusable = true
         tv.isFocusableInTouchMode = true
-        tv.setBackgroundColor(Color.BLACK)
+        tv.setBackgroundColor(Themes.current(act).bg)
         tv.setTextSize((fontSp * density).toInt())
 
         val existing = entry.session
