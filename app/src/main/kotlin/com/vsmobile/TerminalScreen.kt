@@ -47,6 +47,7 @@ object TermStore {
         e.session?.finishIfRunning()
         e.session = null
         entries.remove(e)
+        if (entries.isEmpty()) next = 1
     }
 
     fun killAll() {

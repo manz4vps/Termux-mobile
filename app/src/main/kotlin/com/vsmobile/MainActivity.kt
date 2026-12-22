@@ -43,13 +43,13 @@ class MainActivity : Activity() {
     private var ports: PortScreen? = null
     private var page = Page.TERM
     private var content: FrameLayout? = null
-    private var tabsRow: LinearLayout? = null
     private var pageBtns = mapOf<Page, TextView>()
     private var pingBadge: TextView? = null
     @Volatile private var pingOn = false
     private var pingThread: Thread? = null
     private val windows = mutableListOf<TermWindow>()
     private var canvas: TermCanvas? = null
+    private var emptyHint: TextView? = null
     private var termPage: LinearLayout? = null
     private var ctrlBtn: Button? = null
     private var altBtn: Button? = null
@@ -127,8 +127,9 @@ class MainActivity : Activity() {
     }
 
     private fun toolBtn(label: String, bg: String, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        setPadding(dp(13), dp(8), dp(13), dp(8))
+        text = label; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        minWidth = dp(34)
+        setPadding(dp(7), dp(8), dp(7), dp(8))
         background = Ui.rounded(this@MainActivity, bg, 10)
         setOnClickListener { onClick() }
     }
@@ -142,10 +143,16 @@ class MainActivity : Activity() {
         canvas = cv
         for (e in TermStore.entries.toList()) addWindow(makeScreen(e))
         if (screens.isEmpty()) addWindow(makeScreen(TermStore.add()))
-        activeTerm = screens.last()
+        activeTerm = screens.lastOrNull()
         files = FileManagerScreen(this, installer.rootfs) { path ->
-            activeTerm?.run("cd '" + path.replace("'", "'\\''") + "'")
-            showPage(Page.TERM)
+            val cmd = "cd '" + path.replace("'", "'\\''") + "'"
+            if (activeTerm == null) {
+                addTerminal()
+                ui.postDelayed({ activeTerm?.run(cmd) }, 1200)   // tunggu shell siap
+            } else {
+                activeTerm?.run(cmd)
+                showPage(Page.TERM)
+            }
         }
         ports = PortScreen(this)
         TermStore.onMods = { runOnUiThread { repaintMods() } }
@@ -153,41 +160,56 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(FrameLayout(this@MainActivity).apply {
                 addView(cv, FrameLayout.LayoutParams(-1, -1))
-                addView(buildZoomBar(cv), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-                    setMargins(0, dp(6), dp(6), 0)
-                })
+                val hint = TextView(this@MainActivity).apply {
+                    text = "Tidak ada terminal.\nTekan ＋ di atas untuk membuka yang baru."
+                    textSize = 14f; gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor(Ui.MUTED))
+                    visibility = View.GONE
+                }
+                emptyHint = hint
+                addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(buildKeysBar())
         }
 
-        val gap = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(6), 0) } }
+        val gap = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(2), 0, dp(2), 0) } }
         val addBtn = toolBtn("＋", Ui.ACCENT) { addTerminal() }
-        val filesBtn = toolBtn("📁 File", Ui.CHIP) { showPage(Page.FILES) }
-        val portsBtn = toolBtn("🔌 Port", Ui.CHIP) { showPage(Page.PORTS) }
-        val setBtn = toolBtn("⚙", Ui.CHIP) { showPage(Page.SETTINGS) }
+        // ketuk sekali lagi untuk kembali ke terminal
+        val filesBtn = toolBtn("📁", Ui.CHIP) { showPage(if (page == Page.FILES) Page.TERM else Page.FILES) }
+        val portsBtn = toolBtn("🔌", Ui.CHIP) { showPage(if (page == Page.PORTS) Page.TERM else Page.PORTS) }
+        val setBtn = toolBtn("⚙", Ui.CHIP) { showPage(if (page == Page.SETTINGS) Page.TERM else Page.SETTINGS) }
         pageBtns = mapOf(Page.FILES to filesBtn, Page.PORTS to portsBtn, Page.SETTINGS to setBtn)
+
+        val zoomOut = toolBtn("−", Ui.CHIP) { zoomCanvas(0.8f) }
+        val percent = toolBtn("${(TermStore.zoom * 100).toInt()}%", Ui.CHIP) {
+            if (page != Page.TERM) showPage(Page.TERM)
+            cv.resetView()
+        }
+        val zoomIn = toolBtn("+", Ui.CHIP) { zoomCanvas(1.25f) }
+        cv.onCameraChanged = { percent.text = "${(TermStore.zoom * 100).toInt()}%" }
+
         val badge = TextView(this).apply {
-            text = "● …"; textSize = 13f; setTextColor(Color.parseColor(Ui.MUTED))
-            setPadding(dp(10), dp(8), dp(6), dp(8))
+            text = "● …"; textSize = 11f; setTextColor(Color.parseColor(Ui.MUTED))
+            setPadding(dp(6), dp(8), dp(2), dp(8))
             setOnClickListener { showPingDetail() }
         }
         pingBadge = badge
 
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            addView(addBtn, gap()); addView(filesBtn, gap()); addView(portsBtn, gap()); addView(setBtn, gap())
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(badge)
-        }
-
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), 0, dp(8), dp(6))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            addView(addBtn, gap()); addView(filesBtn, gap()); addView(portsBtn, gap()); addView(setBtn, gap())
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
+            addView(zoomOut, gap()); addView(percent, gap()); addView(zoomIn, gap())
+            addView(badge)
         }
-        tabsRow = row
-        val strip = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+        // bisa digeser kalau layar terlalu sempit
+        val bar = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            addView(row)
+        }
 
         val c = FrameLayout(this)
         content = c
@@ -197,7 +219,6 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor(Ui.BG))
             fitsSystemWindows = true
             addView(bar)
-            addView(strip)
             addView(c, LinearLayout.LayoutParams(-1, 0, 1f))
         })
         showPage(Page.TERM)
@@ -220,7 +241,7 @@ class MainActivity : Activity() {
         windows.forEach { it.setActive(it === w) }
         canvas?.active = w
         canvas?.relayout()
-        rebuildTabs()
+        updateEmptyHint()
     }
 
     private fun centerWindow(s: TerminalScreen) {
@@ -228,15 +249,10 @@ class MainActivity : Activity() {
         cv.post { windows.firstOrNull { it.screen === s }?.let { cv.centerOn(it) } }
     }
 
-    private fun buildZoomBar(cv: TermCanvas): View {
-        val percent = Ui.chip(this, "${(TermStore.zoom * 100).toInt()}%") { cv.resetView() }
-        cv.onCameraChanged = { percent.text = "${(TermStore.zoom * 100).toInt()}%" }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(Ui.chip(this@MainActivity, "−") { cv.zoomBy(0.8f, cv.width / 2f, cv.height / 2f) })
-            addView(percent, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), 0, dp(4), 0) })
-            addView(Ui.chip(this@MainActivity, "+") { cv.zoomBy(1.25f, cv.width / 2f, cv.height / 2f) })
-        }
+    private fun zoomCanvas(factor: Float) {
+        if (page != Page.TERM) showPage(Page.TERM)
+        val cv = canvas ?: return
+        cv.zoomBy(factor, cv.width / 2f, cv.height / 2f)
     }
 
     private fun repaintMods() {
@@ -283,8 +299,11 @@ class MainActivity : Activity() {
         windows.firstOrNull { it.screen === s }?.let { canvas?.removeView(it); windows.remove(it) }
         TermStore.remove(s.entry)
         screens.remove(s)
-        if (screens.isEmpty()) addWindow(makeScreen(TermStore.add()))
-        if (activeTerm === s || activeTerm == null) activeTerm = screens.last()
+        if (activeTerm === s || activeTerm == null) activeTerm = screens.lastOrNull()
+        if (screens.isEmpty()) {
+            canvas?.active = null
+            canvas?.let { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
+        }
         if (content != null) showPage(page)
     }
 
@@ -300,7 +319,7 @@ class MainActivity : Activity() {
         val c = content ?: return
         if (p != Page.TERM) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(c.windowToken, 0)
         c.removeAllViews()
-        val term = activeTerm ?: screens.first().also { activeTerm = it }
+        val term = activeTerm ?: screens.lastOrNull()?.also { activeTerm = it }
         val v: View = when (p) {
             Page.TERM -> termPage!!
             Page.FILES -> files!!.view()
@@ -309,38 +328,17 @@ class MainActivity : Activity() {
         }
         c.addView(v, FrameLayout.LayoutParams(-1, -1))
         when (p) {
-            Page.TERM -> { windows.firstOrNull { it.screen === term }?.let { focusWindow(it) }; term.onShown() }
+            Page.TERM -> { windows.firstOrNull { it.screen === term }?.let { focusWindow(it) }; term?.onShown() }
             Page.FILES -> files!!.refresh()
             Page.PORTS -> ports!!.onShown()
             else -> {}
         }
         pageBtns.forEach { (pg, btn) -> btn.background = Ui.rounded(this, if (pg == p) Ui.ACCENT else Ui.CHIP, 10) }
-        rebuildTabs()
+        updateEmptyHint()
     }
 
-    private fun rebuildTabs() {
-        val row = tabsRow ?: return
-        row.removeAllViews()
-        for (s in screens) {
-            val active = page == Page.TERM && s === activeTerm
-            val chip = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = Ui.rounded(this@MainActivity, if (active) Ui.ACCENT else Ui.CHIP, 14)
-                setPadding(dp(14), dp(6), dp(4), dp(6))
-            }
-            chip.addView(TextView(this).apply {
-                text = s.title; textSize = 13f; setTextColor(Color.WHITE)
-                setOnClickListener { activeTerm = s; showPage(Page.TERM); centerWindow(s) }
-            })
-            chip.addView(TextView(this).apply {
-                text = "✕"; textSize = 13f
-                setTextColor(Color.parseColor(if (active) "#e9ddff" else Ui.MUTED))
-                setPadding(dp(10), dp(2), dp(10), dp(2))
-                setOnClickListener { confirmClose(s) }
-            })
-            row.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(6), 0) })
-        }
+    private fun updateEmptyHint() {
+        emptyHint?.visibility = if (screens.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun makeSettings(): View = SettingsScreen(
@@ -363,9 +361,9 @@ class MainActivity : Activity() {
 
     private fun leaveMain() {
         stopPing()
-        pingBadge = null; content = null; tabsRow = null
+        pingBadge = null; content = null
         screens.clear(); windows.clear(); activeTerm = null; files = null; ports = null
-        canvas = null; termPage = null; ctrlBtn = null; altBtn = null
+        canvas = null; emptyHint = null; termPage = null; ctrlBtn = null; altBtn = null
         TermStore.onMods = null
     }
 
@@ -397,7 +395,7 @@ class MainActivity : Activity() {
             ms < 150 -> Ui.YELLOW
             else -> Ui.RED
         }
-        b.text = (if (ms == null) "● timeout" else "● $ms ms") + (if (internetFallback) " (net)" else "")
+        b.text = if (ms == null) "● --" else "● ${ms}ms"
         b.setTextColor(Color.parseColor(color))
     }
 
