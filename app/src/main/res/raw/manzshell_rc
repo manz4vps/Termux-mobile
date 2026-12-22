@@ -1,0 +1,29 @@
+# Dibuat otomatis oleh ManzShell. Sambutan bisa dimatikan dengan: touch ~/.hushlogin
+[ -f /etc/profile ] && . /etc/profile
+[ -f ~/.bashrc ] && . ~/.bashrc
+
+__manz_motd() {
+  local name mem swap disk procs
+  name=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")
+  printf 'Welcome to %s (GNU/Linux %s %s)\n\n' "$name" "$(uname -r)" "$(uname -m)"
+  if grep -q '^ID=ubuntu' /etc/os-release 2>/dev/null; then
+    printf ' * Documentation:  https://help.ubuntu.com\n\n'
+  else
+    printf ' * Documentation:  https://www.debian.org/doc\n\n'
+  fi
+  printf '  System information as of %s\n\n' "$(date)"
+  mem=$(awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}END{if(t)printf "%d%%",(t-a)*100/t}' /proc/meminfo 2>/dev/null)
+  swap=$(awk '/^SwapTotal/{t=$2}/^SwapFree/{f=$2}END{if(t)printf "%d%%",(t-f)*100/t; else printf "0%%"}' /proc/meminfo 2>/dev/null)
+  disk=$(df -h / 2>/dev/null | awk 'NR==2{print $5" of "$2}')
+  procs=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)
+  printf '  Memory usage: %s\n' "${mem:-?}"
+  printf '  Swap usage:   %s\n' "${swap:-?}"
+  printf '  Usage of /:   %s\n' "${disk:-?}"
+  printf '  Processes:    %s\n' "$procs"
+  printf '  IPv4 address: %s\n\n' "${MANZ_IP:--}"
+  [ -f ~/.manz_lastlogin ] && printf 'Last login: %s\n' "$(cat ~/.manz_lastlogin)"
+  date > ~/.manz_lastlogin
+}
+[ -f ~/.hushlogin ] || __manz_motd
+unset -f __manz_motd
+PS1='\[\e[1;32m\]\u@manzshell\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '

@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -46,6 +47,8 @@ class MainActivity : Activity() {
     private var content: FrameLayout? = null
     private var pageBtns = mapOf<Page, View>()
     private var pingBadge: ImageView? = null
+    private var pingText: TextView? = null
+    private var lastPing = "…"
     @Volatile private var pingOn = false
     private var pingThread: Thread? = null
     private val windows = mutableListOf<TermWindow>()
@@ -67,7 +70,7 @@ class MainActivity : Activity() {
         start()
         Thread {
             installer.cleanupLegacy()
-            Updater.check()?.let { info -> ui.post { offerUpdate(info) } }
+            try { Updater.check()?.let { info -> ui.post { offerUpdate(info) } } } catch (_: Exception) {}
         }.start()
     }
 
@@ -183,7 +186,15 @@ class MainActivity : Activity() {
         val portsBtn = iconBtn(R.drawable.ic_port) { showPage(if (page == Page.PORTS) Page.TERM else Page.PORTS) }
         val setBtn = iconBtn(R.drawable.ic_gear) { showPage(if (page == Page.SETTINGS) Page.TERM else Page.SETTINGS) }
         pageBtns = mapOf(Page.FILES to filesBtn, Page.PORTS to portsBtn, Page.SETTINGS to setBtn)
-        val wifi = iconBtn(R.drawable.ic_wifi) { showPingDetail() }
+        val msView = TextView(this).apply {
+            textSize = 12f; visibility = View.GONE; text = lastPing
+            setTextColor(Color.parseColor(Ui.TEXT))
+            setPadding(dp(2), 0, dp(4), 0)
+        }
+        pingText = msView
+        val wifi = iconBtn(R.drawable.ic_wifi) {
+            msView.visibility = if (msView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
         pingBadge = wifi
 
         fun divider() = View(this).apply { setBackgroundColor(Color.parseColor("#3f3f46")) }
@@ -209,6 +220,7 @@ class MainActivity : Activity() {
             for (b in listOf(addBtn, filesBtn, portsBtn, setBtn)) addView(b, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(divider(), dividerParams())
             addView(wifi, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(msView)
         }
 
         val c = FrameLayout(this)
@@ -219,7 +231,7 @@ class MainActivity : Activity() {
             fitsSystemWindows = true
             addView(c, FrameLayout.LayoutParams(-1, -1))
             addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(8)
+                topMargin = dp(28)
             })
         })
         showPage(Page.TERM)
@@ -259,8 +271,12 @@ class MainActivity : Activity() {
 
     private fun buildZoomBar(cv: TermCanvas): View {
         val percent = toolBtn("${(TermStore.zoom * 100).toInt()}%", Ui.CHIP) { cv.resetView() }
-        cv.onCameraChanged = { percent.text = "${(TermStore.zoom * 100).toInt()}%" }
-        return LinearLayout(this).apply {
+        val zoomBar = LinearLayout(this)
+        cv.onCameraChanged = {
+            percent.text = "${(TermStore.zoom * 100).toInt()}%"
+            zoomBar.visibility = if (cv.keyboardOpen) View.GONE else View.VISIBLE
+        }
+        return zoomBar.apply {
             orientation = LinearLayout.HORIZONTAL
             alpha = 0.85f
             val gap = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(2), 0, dp(2), 0) } }
@@ -279,6 +295,22 @@ class MainActivity : Activity() {
     private fun repaintMods() {
         ctrlBtn?.background = Ui.rounded(this, if (TermStore.ctrl) Ui.ACCENT else Ui.CHIP, 8)
         altBtn?.background = Ui.rounded(this, if (TermStore.alt) Ui.ACCENT else Ui.CHIP, 8)
+    }
+
+    /** Tombol yang mengulang terus selama ditahan. */
+    private fun repeatKey(label: String, action: () -> Unit): Button {
+        val button = Ui.chip(this, label) {}
+        val task = object : Runnable {
+            override fun run() { action(); ui.postDelayed(this, 60) }
+        }
+        button.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { v.isPressed = true; action(); ui.postDelayed(task, 350) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; ui.removeCallbacks(task) }
+            }
+            true
+        }
+        return button
     }
 
     private fun buildKeysBar(): View {
@@ -307,13 +339,13 @@ class MainActivity : Activity() {
         // panah ditumpuk: atas di tengah atas; kiri, bawah, kanan di bawahnya
         val arrowsTop = line().apply {
             addView(View(this@MainActivity), fixed())
-            addView(Ui.chip(this@MainActivity, "↑") { activeTerm?.arrow('A') }, fixed())
+            addView(repeatKey("↑") { activeTerm?.arrow('A') }, fixed())
             addView(View(this@MainActivity), fixed())
         }
         val arrowsBottom = line().apply {
-            addView(Ui.chip(this@MainActivity, "←") { activeTerm?.arrow('D') }, fixed())
-            addView(Ui.chip(this@MainActivity, "↓") { activeTerm?.arrow('B') }, fixed())
-            addView(Ui.chip(this@MainActivity, "→") { activeTerm?.arrow('C') }, fixed())
+            addView(repeatKey("←") { activeTerm?.arrow('D') }, fixed())
+            addView(repeatKey("↓") { activeTerm?.arrow('B') }, fixed())
+            addView(repeatKey("→") { activeTerm?.arrow('C') }, fixed())
         }
         val arrows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -367,7 +399,7 @@ class MainActivity : Activity() {
         val c = content ?: return
         if (p != Page.TERM) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(c.windowToken, 0)
         c.removeAllViews()
-        c.setPadding(0, if (p == Page.TERM) 0 else dp(64), 0, 0)
+        c.setPadding(0, if (p == Page.TERM) 0 else dp(84), 0, 0)
         val term = activeTerm ?: screens.lastOrNull()?.also { activeTerm = it }
         val v: View = when (p) {
             Page.TERM -> termPage!!
@@ -398,11 +430,16 @@ class MainActivity : Activity() {
         onBattery = { openBatterySettings() },
         onChangeDistro = { showPicker() },
         onUpdate = {
+            Toast.makeText(this, "Mengecek update...", Toast.LENGTH_SHORT).show()
             Thread {
-                val info = Updater.check()
-                ui.post {
-                    if (info != null) offerUpdate(info)
-                    else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
+                try {
+                    val info = Updater.check()
+                    ui.post {
+                        if (info != null) offerUpdate(info)
+                        else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Exception) {
+                    ui.post { Toast.makeText(this, "Gagal cek update: ${e.message}", Toast.LENGTH_LONG).show() }
                 }
             }.start()
         },
@@ -416,7 +453,7 @@ class MainActivity : Activity() {
 
     private fun leaveMain() {
         stopPing()
-        pingBadge = null; content = null
+        pingBadge = null; pingText = null; content = null
         screens.clear(); windows.clear(); activeTerm = null; files = null; ports = null
         canvas = null; emptyHint = null; termPage = null; ctrlBtn = null; altBtn = null
         TermStore.onMods = null
@@ -451,21 +488,11 @@ class MainActivity : Activity() {
             else -> Ui.RED
         }
         b.setColorFilter(Color.parseColor(color))
+        lastPing = if (ms == null) "timeout" else "$ms ms"
+        pingText?.let { it.text = lastPing; it.setTextColor(Color.parseColor(color)) }
     }
 
-    private fun showPingDetail() {
-        Toast.makeText(this, "Mengukur...", Toast.LENGTH_SHORT).show()
-        Thread {
-            val gw = NetInfo.gateway(this)
-            val r = gw?.let { NetInfo.ping(it) }
-            val n = NetInfo.ping("1.1.1.1")
-            val ip = NetInfo.localIp()
-            fun f(v: Int?) = if (v == null) "timeout" else "$v ms"
-            val msg = (if (gw != null) "Router ($gw): ${f(r)}" else "Router: tidak ada Wi-Fi aktif") +
-                "\nInternet (1.1.1.1): ${f(n)}\nIP HP: ${ip ?: "-"}"
-            ui.post { AlertDialog.Builder(this).setTitle("Koneksi").setMessage(msg).setPositiveButton("OK", null).show() }
-        }.start()
-    }
+
 
     // ---------- Pilih & pasang distro ----------
     private fun pickerColumn() = LinearLayout(this).apply {

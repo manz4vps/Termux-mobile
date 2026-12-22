@@ -19,6 +19,8 @@ class TermCanvas(ctx: Context) : FrameLayout(ctx) {
     private var focusX = 0f
     private var focusY = 0f
     private var pinched = false
+    private var savedCamY = 0f
+    private var panned = false
 
     private val windows get() = (0 until childCount).mapNotNull { getChildAt(it) as? TermWindow }
     private val hasMax get() = windows.any { it.screen.entry.max }
@@ -32,6 +34,7 @@ class TermCanvas(ctx: Context) : FrameLayout(ctx) {
 
         override fun onScale(d: ScaleGestureDetector): Boolean {
             if (hasMax) return true
+            panned = true
             TermStore.camX += d.focusX - focusX
             TermStore.camY += d.focusY - focusY
             focusX = d.focusX; focusY = d.focusY
@@ -56,7 +59,7 @@ class TermCanvas(ctx: Context) : FrameLayout(ctx) {
         if (e.w == 0) w.applyGeometry()
         val z = TermStore.zoom
         TermStore.camX = width / 2f - (e.x + e.w / 2f) * z
-        TermStore.camY = Ui.dp(context, 72) - e.y * z
+        TermStore.camY = Ui.dp(context, 92) - e.y * z
         relayout()
     }
 
@@ -75,8 +78,19 @@ class TermCanvas(ctx: Context) : FrameLayout(ctx) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        val wasOpen = oldh > 0 && oldh < fullHeight - Ui.dp(context, 120)
         fullHeight = if (w != oldw) h else maxOf(fullHeight, h)
-        post { relayout() }
+        val isOpen = keyboardOpen
+        post {
+            if (isOpen && !wasOpen) {
+                savedCamY = TermStore.camY
+                panned = false
+                active?.showCursor()
+            } else if (!isOpen && wasOpen && !panned) {
+                TermStore.camY = savedCamY
+            }
+            relayout()
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -95,6 +109,7 @@ class TermCanvas(ctx: Context) : FrameLayout(ctx) {
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_MOVE && ev.pointerCount == 1 && !pinched && !hasMax) {
+            panned = true
             TermStore.camX += ev.x - lastX
             TermStore.camY += ev.y - lastY
             lastX = ev.x; lastY = ev.y

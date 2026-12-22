@@ -56,10 +56,11 @@ object Proot {
                 "done",
                 "echo 'Selesai. Lihat isinya dengan: ls ~/storage'"
             ).joinToString("\n") + "\n"
-            val sh = File(rootfs, "usr/local/bin/vscode-setup-storage")
+            val sh = File(rootfs, "usr/local/bin/shell-setup-storage")
             sh.parentFile?.mkdirs()
             sh.writeText(script)
             sh.setExecutable(true, false)
+            File(rootfs, "usr/local/bin/vscode-setup-storage").delete()
         } catch (_: Exception) {}
     }
 
@@ -71,6 +72,7 @@ object Proot {
         val shm = File(ctx.filesDir, "shm").apply { mkdirs() }
         val ws = workspace(ctx)
         setupStorage(ctx)
+        writeRc(ctx)
         return listOf(
             "$nlib/libproot.so", "-0", "--link2symlink", "--kill-on-exit",
             "-r", rootfs.path, "-w", "/root",
@@ -84,8 +86,17 @@ object Proot {
             "/usr/bin/env", "-i",
             "HOME=/root", "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=C.UTF-8",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "/bin/bash", "-l"
+            "MANZ_IP=${NetInfo.localIp() ?: ""}",
+            "/bin/bash", "--rcfile", "/etc/manzshell.bashrc", "-i"
         )
+    }
+
+    /** Tulis rcfile berisi sambutan ala VPS ke dalam rootfs. */
+    private fun writeRc(ctx: Context) {
+        try {
+            val out = File(ctx.filesDir, "rootfs/etc/manzshell.bashrc")
+            ctx.resources.openRawResource(R.raw.manzshell_rc).use { i -> out.outputStream().use { i.copyTo(it) } }
+        } catch (_: Exception) {}
     }
 
     fun env(ctx: Context): List<String> {

@@ -39,7 +39,7 @@ class TermWindow(
     init {
         bg.setColor(Themes.current(act).bg)
         bg.cornerRadius = dp(10).toFloat()
-        bg.setStroke(dp(1), Color.parseColor("#3f3f46"))
+        bg.setStroke(dp(1), Color.parseColor("#2e2e33"))
         background = bg
         outlineProvider = ViewOutlineProvider.BACKGROUND
         clipToOutline = true
@@ -123,7 +123,7 @@ class TermWindow(
     }
 
     fun setActive(on: Boolean) {
-        bg.setStroke(dp(1), Color.parseColor(if (on) "#a1a1aa" else "#3f3f46"))
+        bg.setStroke(dp(1), Color.parseColor(if (on) "#52525b" else "#2e2e33"))
     }
 
     fun applyTheme() {
@@ -144,7 +144,7 @@ class TermWindow(
         val gap = dp(16)
         val others = TermStore.entries.filter { it !== en && it.w > 0 }
         val left = (canvas.width - en.w) / 2
-        val top = dp(72)
+        val top = dp(92)
         // dua baris ke bawah, lalu kolom berikutnya di kanan
         for (slot in 0 until 40) {
             val x = left + (slot / 2) * (en.w + gap)
@@ -155,6 +155,20 @@ class TermWindow(
         en.x = left; en.y = top
     }
 
+    /** Geser pandangan sekali supaya baris kursor kelihatan (dipakai saat keyboard muncul). */
+    fun showCursor() {
+        val en = ent
+        if (en.max) return
+        val em = en.session?.emulator ?: return
+        val z = TermStore.zoom
+        val cursorY = en.y + dp(38) + (en.h - dp(48)) * (em.cursorRow + 1) / maxOf(1, em.mRows)
+        val screenY = TermStore.camY + cursorY * z
+        val bottom = canvas.height - dp(8)
+        val top = dp(92)
+        if (screenY > bottom) TermStore.camY -= screenY - bottom
+        else if (screenY < top) TermStore.camY += top - screenY
+    }
+
     /** Terapkan posisi/ukuran dunia + kamera (geser & zoom) ke tampilan jendela. */
     fun applyGeometry() {
         val cw = canvas.width; val ch = canvas.height
@@ -162,22 +176,16 @@ class TermWindow(
         val en = ent
         if (en.w == 0) place()
         val w: Int
-        var h: Int
+        val h: Int
         val z: Float
         val tx: Float
-        var ty: Float
+        val ty: Float
         if (en.max) {
-            w = cw; h = ch; z = 1f; tx = 0f; ty = 0f
+            w = cw; h = ch - dp(84); z = 1f; tx = 0f; ty = dp(84).toFloat()
         } else {
             w = en.w; h = en.h; z = TermStore.zoom
             tx = TermStore.camX + en.x * z
             ty = TermStore.camY + en.y * z
-            // keyboard muncul: jendela aktif tetap terlihat utuh
-            if (canvas.keyboardOpen && canvas.active === this) {
-                h = minOf(h, maxOf(dp(120), (ch / z).toInt()))
-                val room = ch - h * z
-                ty = ty.coerceIn(minOf(0f, room), maxOf(0f, room))
-            }
         }
         val lp = (layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(-2, -2)
         if (lp.width != w || lp.height != h) { lp.width = w; lp.height = h; layoutParams = lp }
