@@ -24,6 +24,30 @@ __manz_motd() {
   [ -f ~/.manz_lastlogin ] && printf 'Last login: %s\n' "$(cat ~/.manz_lastlogin)"
   date > ~/.manz_lastlogin
 }
-[ -f ~/.hushlogin ] || __manz_motd
+if [ -z "$MANZ_ROOT" ]; then
+  [ -f ~/.hushlogin ] || __manz_motd
+fi
 unset -f __manz_motd
-PS1='\[\e[1;32m\]\u@manzshell\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
+
+# "sudo su" (juga "su", "sudo -i") pindah ke prompt root; "sudo perintah" langsung dijalankan
+__manz_rootshell() { MANZ_ROOT=1 bash --rcfile /etc/manzshell.bashrc -i; }
+sudo() {
+  while [ "$1" = "-E" ] || [ "$1" = "-H" ]; do shift; done
+  case "$*" in
+    su|"su -"|"su root"|"su - root"|-i|-s) [ -n "$MANZ_ROOT" ] || __manz_rootshell ;;
+    "") echo "usage: sudo <perintah>" ;;
+    *) env "$@" ;;
+  esac
+}
+
+if [ -n "$MANZ_ROOT" ]; then
+  PS1='root@manzshell:\w# '
+else
+  su() {
+    case "$*" in
+      ""|-|root|"- root") __manz_rootshell ;;
+      *) command su "$@" ;;
+    esac
+  }
+  PS1='\[\e[1;32m\]user@manzshell\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]$ '
+fi
