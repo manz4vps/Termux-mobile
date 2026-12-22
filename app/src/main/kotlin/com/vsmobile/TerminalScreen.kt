@@ -21,10 +21,25 @@ import com.termux.view.TerminalViewClient
 
 /** Daftar sesi terminal. Tetap hidup selama proses app hidup (walau Activity dibuat ulang). */
 object TermStore {
-    class Entry(val id: Int) { @Volatile var session: TerminalSession? = null }
+    class Entry(val id: Int) {
+        @Volatile var session: TerminalSession? = null
+        // posisi/ukuran jendela (px); w == 0 berarti belum ditentukan
+        var x = 0; var y = 0; var w = 0; var h = 0
+        var max = false
+    }
+
+    // modifier dari bar tombol bawah (dipakai terminal yang sedang aktif)
+    @Volatile var ctrl = false
+    @Volatile var alt = false
+    @Volatile var onMods: (() -> Unit)? = null
 
     val entries = mutableListOf<Entry>()
     private var next = 1
+
+    // pandangan kanvas
+    var camX = 0f
+    var camY = 0f
+    var zoom = 1f
 
     fun add(): Entry { val e = Entry(next++); entries.add(e); return e }
 
@@ -38,6 +53,7 @@ object TermStore {
         entries.forEach { it.session?.finishIfRunning(); it.session = null }
         entries.clear()
         next = 1
+        camX = 0f; camY = 0f; zoom = 1f
     }
 }
 
@@ -54,10 +70,6 @@ class TerminalScreen(
     private lateinit var tv: TerminalView
     lateinit var root: View
         private set
-    private var ctrl = false
-    private var alt = false
-    private var ctrlBtn: Button? = null
-    private var altBtn: Button? = null
     private var lastStart = 0L
     private var fontSp = prefs.getInt("termFont", 13)
 
@@ -123,13 +135,7 @@ class TerminalScreen(
     }
 
     // ---------- Input ----------
-    private fun setCtrl(on: Boolean) { ctrl = on; paint(ctrlBtn, on) }
-    private fun setAlt(on: Boolean) { alt = on; paint(altBtn, on) }
-    private fun paint(b: Button?, on: Boolean) {
-        (b?.background as? GradientDrawable)?.setColor(Color.parseColor(if (on) Ui.ACCENT else Ui.CHIP))
-    }
-
-    private fun send(s: String) {
+    fun send(s: String) {
         val b = s.toByteArray()
         entry.session?.write(b, 0, b.size)
     }
@@ -137,7 +143,7 @@ class TerminalScreen(
     /** Kirim perintah + Enter ke terminal ini. */
     fun run(cmd: String) = send(cmd + "\n")
 
-    private fun arrow(c: Char) {
+    fun arrow(c: Char) {
         val app = entry.session?.emulator?.isCursorKeysApplicationMode ?: false
         send(if (app) "\u001bO$c" else "\u001b[$c")
     }
@@ -177,8 +183,8 @@ class TerminalScreen(
         override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?) = false
         override fun onKeyUp(keyCode: Int, e: KeyEvent?) = false
         override fun onLongPress(event: MotionEvent?) = false
-        override fun readControlKey(): Boolean { val v = ctrl; if (v) setCtrl(false); return v }
-        override fun readAltKey(): Boolean { val v = alt; if (v) setAlt(false); return v }
+        override fun readControlKey(): Boolean { val v = TermStore.ctrl; if (v) { TermStore.ctrl = false; TermStore.onMods?.invoke() }; return v }
+        override fun readAltKey(): Boolean { val v = TermStore.alt; if (v) { TermStore.alt = false; TermStore.onMods?.invoke() }; return v }
         override fun readShiftKey() = false
         override fun readFnKey() = false
         override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?) = false
@@ -193,14 +199,6 @@ class TerminalScreen(
     }
 
     // ---------- UI ----------
-    private fun key(label: String, onClick: () -> Unit) = Button(act).apply {
-        text = label; isAllCaps = false; textSize = 13f; setTextColor(Color.WHITE)
-        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = GradientDrawable().apply { setColor(Color.parseColor(Ui.CHIP)); cornerRadius = dp(6).toFloat() }
-        setOnClickListener { onClick() }
-    }
-
     fun build(): View {
         tv = TerminalView(act, null)
         tv.setTerminalViewClient(viewClient)
@@ -214,32 +212,7 @@ class TerminalScreen(
             existing.updateTerminalSessionClient(sessionClient); existing
         } else newSession()
         attach(s)
-
-        val keys = LinearLayout(act).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        fun add(b: Button) = keys.addView(b, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), 0, dp(3), 0) })
-        add(key("ESC") { send("\u001b") })
-        add(key("TAB") { send("\t") })
-        ctrlBtn = key("CTRL") { setCtrl(!ctrl) }; add(ctrlBtn!!)
-        altBtn = key("ALT") { setAlt(!alt) }; add(altBtn!!)
-        add(key("←") { arrow('D') })
-        add(key("↓") { arrow('B') })
-        add(key("↑") { arrow('A') })
-        add(key("→") { arrow('C') })
-        for (c in listOf("-", "/", "|", "~", ":", "_")) add(key(c) { send(c) })
-
-        val scroll = HorizontalScrollView(act).apply {
-            addView(keys); isHorizontalScrollBarEnabled = false
-            setBackgroundColor(Color.parseColor(Ui.PANEL))
-        }
-        root = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.BLACK)
-            addView(tv, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(scroll, LinearLayout.LayoutParams(-1, -2))
-        }
-        return root
+        root = tv
+        return tv
     }
 }
