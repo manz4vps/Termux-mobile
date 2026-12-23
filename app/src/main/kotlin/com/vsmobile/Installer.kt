@@ -7,45 +7,39 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 
 class Installer(private val ctx: Context) {
     val rootfs = File(ctx.filesDir, "rootfs")
-    val codeServer = File(ctx.filesDir, "code-server")
     private val dl = File(ctx.filesDir, "dl")
     private val idFile = File(ctx.filesDir, "rootfs.id")
-    private val csMarker = File(codeServer, ".ver")
 
     fun installedId(): String? = if (idFile.exists()) idFile.readText().trim() else null
 
-    private fun codeServerPresent() = csMarker.exists() && File(codeServer, "bin/code-server").exists()
+    fun rootfsReady() = installedId() != null
 
-    fun codeServerUpToDate(m: Manifest) = codeServerPresent() && csMarker.readText() == m.csVersion
+    /** Hapus sisa code-server dari versi lama (hemat storage). */
+    fun cleanupLegacy() {
+        for (n in listOf("code-server", "cs-data")) {
+            val f = File(ctx.filesDir, n)
+            if (f.exists()) try { Extractor.rmrf(f) } catch (_: Exception) {}
+        }
+        dl.listFiles()?.forEach { if (it.name.startsWith("code-server")) it.delete() }
+    }
 
-    fun ready() = installedId() != null && codeServerPresent()
-
-    fun install(m: Manifest, d: Distro, progress: (String, Int) -> Unit) {
+    fun install(d: Distro, progress: (String, Int) -> Unit) {
         idFile.delete()
         progress("Menghapus distro lama...", 0)
         Extractor.rmrf(rootfs)
 
         dl.mkdirs()
-        val keep = setOf(d.file, d.file + ".part", m.csFile, m.csFile + ".part")
+        val keep = setOf(d.file, d.file + ".part")
         dl.listFiles()?.forEach { if (it.name !in keep) it.delete() }
 
-        val needCs = !codeServerUpToDate(m)
-        val need = d.sizeMb * 1048576L + 900_000_000L + (if (needCs) m.csSizeMb * 2 * 1048576L else 0L)
+        val need = d.sizeMb * 1048576L + 900_000_000L
         if (ctx.filesDir.usableSpace < need)
             throw IOException("Storage kurang. Butuh sekitar ${need / 1048576} MB kosong.")
-
-        if (needCs) {
-            val f = File(dl, m.csFile)
-            fetch("Mengunduh code-server", m.csFile, f, progress)
-            Extractor.rmrf(codeServer)
-            extract("Ekstrak code-server", f, codeServer, 1, false, progress)
-            csMarker.writeText(m.csVersion)
-            f.delete()
-        }
 
         val rf = File(dl, d.file)
         fetch("Mengunduh ${d.label}", d.file, rf, progress)
@@ -57,17 +51,36 @@ class Installer(private val ctx: Context) {
         progress("Selesai", 100)
     }
 
+    private fun mb(b: Long) = String.format(Locale.US, "%.2f MB", b / 1048576.0)
+
+    private fun dur(sec: Long) = when {
+        sec >= 3600 -> "${sec / 3600}j ${sec % 3600 / 60}m"
+        sec >= 60 -> "${sec / 60}m ${sec % 60}s"
+        else -> "${sec}s"
+    }
+
     private fun fetch(title: String, file: String, dest: File, progress: (String, Int) -> Unit) {
-        var last = -1
         progress("$title...", 0)
+        var lastT = 0L
+        var lastB = -1L
+        var ema = 0.0
         Net.download(Net.baseUrl() + file, dest) { have, total ->
-            if (total > 0) {
-                val pct = (have * 100 / total).toInt()
-                if (pct != last) {
-                    last = pct
-                    progress("$title... ${have / 1048576} / ${total / 1048576} MB", pct)
-                }
-            }
+            val now = System.nanoTime()
+            if (lastB < 0) { lastB = have; lastT = now; return@download }
+            val dt = (now - lastT) / 1e9
+            val finished = total > 0 && have >= total
+            if (dt < 0.5 && !finished) return@download
+            if (dt <= 0.0) return@download
+            val inst = (have - lastB) / dt
+            ema = if (ema == 0.0) inst else ema * 0.6 + inst * 0.4
+            lastT = now; lastB = have
+            val pct = if (total > 0) (have * 100 / total).toInt() else 0
+            val sizeLine = if (total > 0) "${mb(have)} / ${mb(total)}" else mb(have)
+            val speedLine = if (ema > 1.0) {
+                val sp = String.format(Locale.US, "%.1f MB/s", ema / 1048576.0)
+                if (total > have) "$sp  •  ${dur(((total - have) / ema).toLong())}" else sp
+            } else "menghitung kecepatan..."
+            progress("$title...\n$sizeLine\n$speedLine", pct)
         }
     }
 

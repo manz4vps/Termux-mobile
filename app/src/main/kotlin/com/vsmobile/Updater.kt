@@ -3,34 +3,42 @@ package com.vsmobile
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
-import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
 object Updater {
     data class Info(val tag: String, val code: Int, val url: String)
 
-    fun check(): Info? = try {
-        if (BuildConfig.GH_REPO.isEmpty()) null else {
-            val c = URL("https://api.github.com/repos/${BuildConfig.GH_REPO}/releases/latest")
-                .openConnection() as HttpURLConnection
-            c.setRequestProperty("Accept", "application/vnd.github+json")
+    /**
+     * null = sudah versi terbaru. Melempar exception kalau gagal mengecek.
+     * Pakai redirect halaman releases/latest (bukan API) supaya tidak kena limit GitHub.
+     */
+    fun check(): Info? {
+        if (BuildConfig.GH_REPO.isEmpty()) return null
+        var url = "https://github.com/${BuildConfig.GH_REPO}/releases/latest"
+        repeat(5) {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.useCaches = false
             c.connectTimeout = 10000; c.readTimeout = 10000
-            if (c.responseCode != 200) null else {
-                val j = JSONObject(c.inputStream.bufferedReader().readText())
-                val tag = j.getString("tag_name")
-                val code = tag.removePrefix("b").toIntOrNull()
-                val assets = j.getJSONArray("assets")
-                var url: String? = null
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    if (a.getString("name").endsWith(".apk")) url = a.getString("browser_download_url")
-                }
-                if (code != null && url != null && code > BuildConfig.VERSION_CODE) Info(tag, code, url) else null
+            val status = c.responseCode
+            val location = c.getHeaderField("Location")
+            c.disconnect()
+            if (status !in 300..399 || location == null) throw IOException("HTTP $status")
+            val next = URL(URL(url), location).toString()
+            if (next.contains("/releases/tag/")) {
+                val tag = next.substringAfterLast('/')
+                val code = tag.removePrefix("b").toIntOrNull() ?: throw IOException("Tag $tag tidak dikenali")
+                if (code <= BuildConfig.VERSION_CODE) return null
+                val repo = next.substringBefore("/releases/tag/")
+                return Info(tag, code, "$repo/releases/download/$tag/$tag.apk")
             }
+            url = next   // repo pernah di-rename
         }
-    } catch (e: Exception) { null }
+        throw IOException("Terlalu banyak redirect")
+    }
 
     fun download(ctx: Context, info: Info, onPct: (Int) -> Unit): File {
         val dir = File(ctx.cacheDir, "update")
