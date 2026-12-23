@@ -74,10 +74,19 @@ object Proot {
         setupStorage(ctx)
         writeRc(ctx)
         writeSshKeepalive(ctx)
-        return listOf(
-            "$nlib/libproot.so", "-0", "--link2symlink", "--kill-on-exit",
-            "-r", rootfs.path, "-w", "/root",
-            "-b", "/dev", "-b", "/proc", "-b", "/sys",
+        // HP 32-bit: tiru cara proot-distro (kernel-release palsu + bind /dev tambahan).
+        val is32 = !android.os.Process.is64Bit()
+        val a = mutableListOf("$nlib/libproot.so", "-0", "--link2symlink", "--kill-on-exit")
+        if (is32) a += "--kernel-release=6.2.1-PRoot-Distro"
+        a += listOf("-r", rootfs.path, "-w", "/root", "-b", "/dev", "-b", "/proc", "-b", "/sys")
+        if (is32) a += listOf(
+            "-b", "/dev/urandom:/dev/random",
+            "-b", "/proc/self/fd:/dev/fd",
+            "-b", "/proc/self/fd/0:/dev/stdin",
+            "-b", "/proc/self/fd/1:/dev/stdout",
+            "-b", "/proc/self/fd/2:/dev/stderr"
+        )
+        a += listOf(
             "-b", "${shm.path}:/dev/shm",
             "-b", "${fake.path}/stat:/proc/stat",
             "-b", "${fake.path}/loadavg:/proc/loadavg",
@@ -90,6 +99,7 @@ object Proot {
             "MANZ_IP=${NetInfo.localIp() ?: ""}",
             "/bin/bash", "--rcfile", "/etc/manzshell.bashrc", "-i"
         )
+        return a
     }
 
     /** Kirim keepalive SSH tiap 30 detik supaya koneksi tidak diputus NAT/operator saat HP di background. */
@@ -113,11 +123,13 @@ object Proot {
     fun env(ctx: Context): List<String> {
         val nlib = ctx.applicationInfo.nativeLibraryDir
         val tmp = File(ctx.filesDir, "tmp").apply { mkdirs() }
-        return listOf(
+        val e = mutableListOf(
             "PROOT_LOADER=$nlib/libproot-loader.so",
             "PROOT_TMP_DIR=${tmp.path}",
-            "PROOT_NO_SECCOMP=1",
             "LD_LIBRARY_PATH=$nlib"
         )
+        // 64-bit: seccomp dimatikan (stabil). 32-bit: biarkan default seperti Termux.
+        if (android.os.Process.is64Bit()) e += "PROOT_NO_SECCOMP=1"
+        return e
     }
 }
