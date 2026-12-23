@@ -1,6 +1,8 @@
 package com.vsmobile
 
 import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
@@ -28,7 +30,33 @@ class Installer(private val ctx: Context) {
         dl.listFiles()?.forEach { if (it.name.startsWith("code-server")) it.delete() }
     }
 
+    /** Tahan CPU dan Wi-Fi selama download/ekstrak supaya koneksi tidak tidur. */
+    @Suppress("DEPRECATION")
+    private fun hold(): () -> Unit {
+        var wl: PowerManager.WakeLock? = null
+        var wf: WifiManager.WifiLock? = null
+        try {
+            wl = ctx.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vsmobile:install")
+                .apply { setReferenceCounted(false); acquire(2 * 60 * 60 * 1000L) }
+        } catch (_: Exception) {}
+        try {
+            wf = ctx.applicationContext.getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "vsmobile:install")
+                .apply { setReferenceCounted(false); acquire() }
+        } catch (_: Exception) {}
+        return {
+            try { wl?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+            try { wf?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        }
+    }
+
     fun install(d: Distro, progress: (String, Int) -> Unit) {
+        val release = hold()
+        try { installInner(d, progress) } finally { release() }
+    }
+
+    private fun installInner(d: Distro, progress: (String, Int) -> Unit) {
         idFile.delete()
         progress("Menghapus distro lama...", 0)
         Extractor.rmrf(rootfs)
@@ -59,7 +87,29 @@ class Installer(private val ctx: Context) {
         else -> "${sec}s"
     }
 
+    @Volatile private var lastPct = 0
+
+    /** Download dengan coba-ulang otomatis; setiap percobaan melanjutkan dari file .part. */
     private fun fetch(title: String, file: String, dest: File, progress: (String, Int) -> Unit) {
+        var attempt = 0
+        while (true) {
+            try {
+                fetchOnce(title, file, dest, progress)
+                return
+            } catch (e: IOException) {
+                if (e is HttpFail && e.code in 400..499) throw e
+                attempt++
+                if (attempt > 30)
+                    throw IOException("Koneksi terus terputus (${e.message}). Coba lagi nanti atau ganti jaringan.")
+                val part = File(dest.path + ".part")
+                val have = if (part.exists()) part.length() else 0L
+                progress("$title...\nKoneksi tersendat, mencoba lagi $attempt/30\nTersimpan ${mb(have)}", lastPct)
+                try { Thread.sleep(minOf(2000L * attempt, 10000L)) } catch (_: InterruptedException) { throw e }
+            }
+        }
+    }
+
+    private fun fetchOnce(title: String, file: String, dest: File, progress: (String, Int) -> Unit) {
         progress("$title...", 0)
         var lastT = 0L
         var lastB = -1L
@@ -75,6 +125,7 @@ class Installer(private val ctx: Context) {
             ema = if (ema == 0.0) inst else ema * 0.6 + inst * 0.4
             lastT = now; lastB = have
             val pct = if (total > 0) (have * 100 / total).toInt() else 0
+            lastPct = pct
             val sizeLine = if (total > 0) "${mb(have)} / ${mb(total)}" else mb(have)
             val speedLine = if (ema > 1.0) {
                 val sp = String.format(Locale.US, "%.1f MB/s", ema / 1048576.0)

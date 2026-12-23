@@ -6,6 +6,9 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Error HTTP dengan kode status, supaya 404 dst. tidak dicoba ulang terus-menerus. */
+class HttpFail(val code: Int, msg: String) : IOException(msg)
+
 object Net {
     fun baseUrl() = "https://github.com/${BuildConfig.GH_REPO}/releases/download/assets/"
 
@@ -15,8 +18,8 @@ object Net {
         for (i in 0 until 6) {
             val c = URL(u).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
-            c.connectTimeout = 15000
-            c.readTimeout = 30000
+            c.connectTimeout = 20000
+            c.readTimeout = 60000
             if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
             val code = c.responseCode
             if (code in 300..399) {
@@ -31,7 +34,7 @@ object Net {
 
     fun fetchText(url: String): String {
         val c = open(url, 0)
-        if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} untuk ${url.substringAfterLast('/')}")
+        if (c.responseCode != 200) throw HttpFail(c.responseCode, "HTTP ${c.responseCode} untuk ${url.substringAfterLast('/')}")
         return c.inputStream.bufferedReader().use { it.readText() }
     }
 
@@ -46,7 +49,7 @@ object Net {
             part.delete(); have = 0; c.disconnect()
             c = open(url, 0); code = c.responseCode
         }
-        if (code != 200 && code != 206) throw IOException("HTTP $code saat mengunduh ${dest.name}")
+        if (code != 200 && code != 206) throw HttpFail(code, "HTTP $code saat mengunduh ${dest.name}")
         val append = code == 206
         if (!append) have = 0
         val total = (if (append) have else 0L) + c.contentLengthLong
