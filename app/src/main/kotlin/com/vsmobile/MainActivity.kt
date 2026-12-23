@@ -443,6 +443,7 @@ class MainActivity : Activity() {
                 }
             }.start()
         },
+        onQuit = { confirmQuit() },
         onTheme = { name ->
             prefs.edit().putString("theme", name).apply()
             Themes.apply(this)
@@ -585,6 +586,21 @@ class MainActivity : Activity() {
     private fun keepScreenPerPref() {
         if (prefs.getBoolean("keepscreen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    // ---------- Keluar ----------
+    private fun confirmQuit() {
+        AlertDialog.Builder(this).setTitle("Keluar dari ManzShell?")
+            .setMessage("Semua terminal dan proses di dalamnya (termasuk sesi SSH) akan dimatikan, lalu app ditutup sepenuhnya.")
+            .setPositiveButton("Keluar") { _, _ -> quitApp() }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    private fun quitApp() {
+        stopPing()
+        TermStore.killAll()
+        startService(Intent(this, ProotService::class.java).setAction(ProotService.ACTION_QUIT))
+        finishAndRemoveTask()
     }
 
     // ---------- Update ----------

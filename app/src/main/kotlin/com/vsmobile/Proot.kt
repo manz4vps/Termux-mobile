@@ -73,6 +73,7 @@ object Proot {
         val ws = workspace(ctx)
         setupStorage(ctx)
         writeRc(ctx)
+        writeSshKeepalive(ctx)
         return listOf(
             "$nlib/libproot.so", "-0", "--link2symlink", "--kill-on-exit",
             "-r", rootfs.path, "-w", "/root",
@@ -89,6 +90,16 @@ object Proot {
             "MANZ_IP=${NetInfo.localIp() ?: ""}",
             "/bin/bash", "--rcfile", "/etc/manzshell.bashrc", "-i"
         )
+    }
+
+    /** Kirim keepalive SSH tiap 30 detik supaya koneksi tidak diputus NAT/operator saat HP di background. */
+    private fun writeSshKeepalive(ctx: Context) {
+        try {
+            val dir = File(ctx.filesDir, "rootfs/etc/ssh/ssh_config.d").apply { mkdirs() }
+            File(dir, "99-manzshell.conf").writeText(
+                "Host *\n  ServerAliveInterval 30\n  ServerAliveCountMax 10\n  TCPKeepAlive yes\n"
+            )
+        } catch (_: Exception) {}
     }
 
     /** Tulis rcfile berisi sambutan ala VPS ke dalam rootfs. */

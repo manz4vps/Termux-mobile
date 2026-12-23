@@ -24,7 +24,8 @@ class SettingsScreen(
     private val onBattery: () -> Unit,
     private val onChangeDistro: () -> Unit,
     private val onUpdate: () -> Unit,
-    private val onTheme: (String) -> Unit
+    private val onTheme: (String) -> Unit,
+    private val onQuit: () -> Unit
 ) {
     private val prefs = act.getSharedPreferences("vs", Activity.MODE_PRIVATE)
     private fun d(v: Int) = Ui.dp(act, v)
@@ -112,7 +113,7 @@ class SettingsScreen(
 
         // --- Background ---
         box.addView(section("BACKGROUND & BATERAI"))
-        box.addView(toggle("Tetap jalan di background", "Menahan CPU saat terminal aktif supaya proses tidak tidur. Lebih boros baterai.", "wakelock", true) { onWakelock() })
+        box.addView(toggle("Tetap jalan di background", "Menahan CPU dan Wi-Fi saat terminal aktif supaya proses & sesi SSH tidak putus. Lebih boros baterai.", "wakelock", true) { onWakelock() })
         box.addView(toggle("Layar tetap menyala", "Layar tidak mati selama app dibuka.", "keepscreen", false) { on ->
             if (on) act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -135,6 +136,10 @@ class SettingsScreen(
         // --- Tentang ---
         box.addView(section("TENTANG"))
         box.addView(action("Versi b${BuildConfig.VERSION_CODE}", "Ketuk untuk cek update", onUpdate))
+
+        // --- Keluar ---
+        box.addView(section("KELUAR"))
+        box.addView(action("Keluar dari ManzShell", "Mematikan semua terminal dan menutup app sepenuhnya", onQuit))
 
         return ScrollView(act).apply {
             setBackgroundColor(Color.parseColor(Ui.BG))
