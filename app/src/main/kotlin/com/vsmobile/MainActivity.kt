@@ -545,11 +545,11 @@ class MainActivity : Activity() {
         pingThread = Thread {
             while (pingOn) {
                 val ssh = NetInfo.sshTarget() ?: vps?.target
-                val ms = if (ssh != null) NetInfo.ping(ssh.first)
+                val ms = if (ssh != null) NetInfo.ping(ssh.first) ?: NetInfo.tcpPing(ssh.first, ssh.second)
                     else NetInfo.ping(NetInfo.gateway(this) ?: "1.1.1.1")
                 ui.post {
                     pingText?.let {
-                        it.text = (if (ssh != null) "SSH ${ssh.first} " else "") + (if (ms == null) "timeout" else "${ms}ms")
+                        it.text = (if (ssh != null) "SSH PING " else "") + (if (ms == null) "timeout" else "${ms}ms")
                         it.setTextColor(col(when {
                             ms == null || ms > 300 -> Ui.RED
                             ssh == null -> Ui.MUTED

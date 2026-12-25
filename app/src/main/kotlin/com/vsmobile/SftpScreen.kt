@@ -10,11 +10,6 @@ import com.jcraft.jsch.*
 import java.io.*
 import java.util.concurrent.Executors
 
-/** Clipboard bersama: Salin di File HP, Tempel di File VPS. */
-object FileClip { var file: File? = null }
-
-class Entry(val name: String, val isDir: Boolean, val size: Long)
-
 /** File manager VPS lewat perintah shell SSH (tidak butuh SFTP). Jaringan di satu thread. */
 class SftpScreen(private val act: Activity) {
     private val io = Executors.newSingleThreadExecutor()
@@ -25,7 +20,10 @@ class SftpScreen(private val act: Activity) {
         private set
     private val prefs = act.getSharedPreferences("vs", Activity.MODE_PRIVATE)
     private val path = TextView(act)
-    private val list = ListView(act)
+    private val z: ZList = ZList(act, { open(it) }, { actions(items[it]) }, listOf(
+        "Salin" to { copy(false) }, "Potong" to { copy(true) },
+        "Tempel" to { paste() }, "Hapus" to { delete(z.selected.map { items[it] }) }
+    ))
     private var root: View? = null
 
     private fun toast(t: String) = Toast.makeText(act, t, Toast.LENGTH_LONG).show()
@@ -51,8 +49,8 @@ class SftpScreen(private val act: Activity) {
         } finally { ch.disconnect() }
     }
 
-    private fun ls(): List<Entry> {
-        val script = "cd " + q(dir) + " && ls . >/dev/null || exit 1; for f in * .[!.]* ..?*; do " +
+    private fun ls(d: String = dir): List<Entry> {
+        val script = "cd " + q(d) + " && ls . >/dev/null || exit 1; for f in * .[!.]* ..?*; do " +
             "[ -e \"\$f\" ] || [ -L \"\$f\" ] || continue; t=f; n=0; " +
             "if [ -d \"\$f\" ]; then t=d; else n=$(stat -L -c %s \"./\$f\" 2>/dev/null || echo 0); fi; " +
             "printf '%s\\0%s\\0%s\\0' \$t \"\$n\" \"\$f\"; done"
@@ -61,7 +59,7 @@ class SftpScreen(private val act: Activity) {
             .sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
     }
 
-    private fun run(work: () -> Unit) {
+    private fun job(work: () -> Unit) {
         io.execute {
             try {
                 work()
@@ -76,8 +74,7 @@ class SftpScreen(private val act: Activity) {
     private fun show(all: List<Entry>) {
         items = all
         path.text = dir
-        list.adapter = ArrayAdapter(act, android.R.layout.simple_list_item_1,
-            all.map { if (it.isDir) "📁  ${it.name}" else "📄  ${it.name}  (${it.size / 1024} KB)" })
+        z.set(all.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
     }
 
     fun view(): View = root ?: LinearLayout(act).apply {
@@ -85,21 +82,15 @@ class SftpScreen(private val act: Activity) {
         val bar = LinearLayout(act)
         bar.addView(Ui.chip(act, "Konek") { login() })
         bar.addView(Ui.chip(act, "⬆ Naik") { goUp() })
-        bar.addView(Ui.chip(act, "📋 Tempel") { paste() })
-        bar.addView(Ui.chip(act, "↻") { run {} })
+        bar.addView(Ui.chip(act, "↻") { job {} })
         addView(bar)
         val places = LinearLayout(act)
-        places.addView(Ui.chip(act, "Home") { run { dir = exec("cd && pwd").trimEnd('\n') } })
-        places.addView(Ui.chip(act, "Penyimpanan HP") { run { dir = exec("cd /storage/emulated/0 && ls . >/dev/null && pwd").trimEnd('\n') } })
+        places.addView(Ui.chip(act, "Home") { job { dir = exec("cd && pwd").trimEnd('\n') } })
+        places.addView(Ui.chip(act, "Penyimpanan HP") { job { dir = exec("cd /storage/emulated/0 && ls . >/dev/null && pwd").trimEnd('\n') } })
         addView(places)
         path.setPadding(Ui.dp(act, 12), Ui.dp(act, 8), Ui.dp(act, 12), Ui.dp(act, 8))
         addView(path)
-        addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        list.setOnItemClickListener { _, _, i, _ ->
-            val e = items[i]
-            if (e.isDir) open(e.name) else actions(e)
-        }
-        list.setOnItemLongClickListener { _, _, i, _ -> actions(items[i]); true }
+        addView(z, LinearLayout.LayoutParams(-1, 0, 1f))
         root = this
         // dipanggil setiap halaman File VPS dibuka
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -114,28 +105,30 @@ class SftpScreen(private val act: Activity) {
     private fun autoConnect() {
         val t = NetInfo.sshLogin()
         if (t == null) {
-            if (session?.isConnected == true) run {} else login()
+            if (session?.isConnected == true) job {} else login()
             return
         }
         val (u, h, sshPort) = t
         val p = if (sshPort == 22) prefs.getInt("port_$h", 22) else sshPort
         val user = u.ifEmpty { prefs.getString("sftpUser", "root")!! }
         val key = "$user@$h:$p"
-        if (key == current && session?.isConnected == true) run {}
+        if (key == current && session?.isConnected == true) job {}
         else connect(h, p, user, passwords[key] ?: "")
     }
 
     private fun full(name: String) = dir.trimEnd('/') + "/" + name
 
-    private fun open(name: String) {
-        val next = full(name)
-        run { dir = exec("cd " + q(next) + " && pwd").trimEnd('\n') }
+    private fun open(i: Int) {
+        val e = items[i]
+        if (!e.isDir) return actions(e)
+        val next = full(e.name)
+        job { dir = exec("cd " + q(next) + " && pwd").trimEnd('\n') }
     }
 
     fun goUp(): Boolean {
         if (session == null || dir == "/") return false
         dir = dir.substringBeforeLast('/').ifEmpty { "/" }
-        run {}
+        job {}
         return true
     }
 
@@ -192,7 +185,7 @@ class SftpScreen(private val act: Activity) {
                         current = "$u@$h:$p"
                         prefs.edit().putInt("port_$h", p).apply()
                         if (pw.isNotEmpty()) passwords[current] = pw
-                        run {}
+                        job {}
                     } catch (e: Exception) {
                         act.runOnUiThread {
                             path.text = "Belum konek"
@@ -216,39 +209,85 @@ class SftpScreen(private val act: Activity) {
         }
     }
 
-    private fun paste() {
-        val f = FileClip.file ?: return toast("Salin dulu file di File HP")
-        val go = {
-            val dst = full(f.name)
-            path.text = "Mengupload ${f.name}…"
-            run { upload(f, dst); act.runOnUiThread { toast("Upload selesai") } }
+    private fun copy(cut: Boolean) = setClip(z.selected.map { items[it] }, cut)
+
+    private fun setClip(l: List<Entry>, cut: Boolean) {
+        if (l.isEmpty()) return toast("Ketuk ikon folder/file untuk memilih")
+        val paths = l.map { full(it.name) to it.isDir }
+        FileClip.clear(); FileClip.remote = paths; FileClip.cut = cut; FileClip.owner = current
+        FileClip.pull = { dest, done ->
+            io.execute {
+                try {
+                    paths.forEach { (p, d) -> download(p, d, dest) }
+                    if (cut) { paths.forEach { exec("rm -rf -- " + q(it.first)) }; FileClip.clear() }
+                    act.runOnUiThread { toast("Selesai diunduh"); done() }
+                } catch (e: Exception) { act.runOnUiThread { toast("Gagal: ${e.message}"); done() } }
+            }
         }
-        if (items.none { it.name == f.name }) go()
-        else AlertDialog.Builder(act).setTitle("Timpa ${f.name}?")
+        z.set(items.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
+        toast("${l.size} item disalin. Tempel di File VPS atau File HP.")
+    }
+
+    private fun download(remote: String, isDir: Boolean, into: File) {
+        val name = remote.substringAfterLast('/')
+        var f = File(into, name)
+        var n = 1
+        while (f.exists()) f = File(into, "${n++}_$name")
+        if (isDir) {
+            if (!f.mkdirs()) error("Tidak bisa membuat folder ${f.path}")
+            ls(remote).forEach { download("$remote/${it.name}", it.isDir, f) }
+        } else try { f.outputStream().use { exec("cat < " + q(remote), output = it) } }
+        catch (x: Exception) { f.delete(); throw x }
+    }
+
+    private fun paste() {
+        val local = FileClip.files
+        val remote = FileClip.remote
+        val cut = FileClip.cut
+        val names = local.map { it.name } + remote.map { it.first.substringAfterLast('/') }
+        if (names.isEmpty()) return toast("Clipboard kosong")
+        if (remote.isNotEmpty() && FileClip.owner != current) return toast("Itu dari server lain, tempel dulu ke File HP")
+        val target = dir
+        val go = {
+            path.text = "Menempel ${names.size} item…"
+            job {
+                local.forEach { upload(it, full(it.name)); if (cut) Bootstrap.rmrf(it) }
+                remote.forEach { exec((if (cut) "mv -- " else "cp -r -- ") + q(it.first) + " " + q("$target/")) }
+                if (cut) FileClip.clear()
+                act.runOnUiThread { toast("Selesai") }
+            }
+        }
+        if (items.none { it.name in names }) go()
+        else AlertDialog.Builder(act).setTitle("Timpa file yang namanya sama?")
             .setPositiveButton("Timpa") { _, _ -> go() }.setNegativeButton("Batal", null).show()
     }
 
+    private fun delete(l: List<Entry>) {
+        if (l.isEmpty()) return toast("Belum ada yang dipilih")
+        val paths = l.map { q(full(it.name)) }
+        AlertDialog.Builder(act).setTitle("Hapus ${l.size} item dari VPS beserta isinya?")
+            .setPositiveButton("Hapus") { _, _ -> job { exec("rm -rf -- " + paths.joinToString(" ")) } }
+            .setNegativeButton("Batal", null).show()
+    }
+
     private fun actions(e: Entry) {
-        val remote = q(full(e.name))
-        val menu = if (e.isDir) arrayOf("Hapus (folder kosong)") else arrayOf("Download ke HP", "Hapus")
+        val menu = arrayOf("Salin", "Potong", "Download ke HP", "Hapus")
         AlertDialog.Builder(act).setTitle(e.name).setItems(menu) { _, i ->
-            if (menu[i] == "Download ke HP") {
-                path.text = "Mengunduh ${e.name}…"
-                run {
-                    val out = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    out.mkdirs()
-                    var f = File(out, e.name)
-                    var n = 1
-                    while (f.exists()) f = File(out, "${n++}_${e.name}")
-                    try { f.outputStream().use { exec("cat < $remote", output = it) } }
-                    catch (x: Exception) { f.delete(); throw x }
-                    act.runOnUiThread { toast("Tersimpan: ${f.path}") }
+            when (i) {
+                0 -> setClip(listOf(e), false)
+                1 -> setClip(listOf(e), true)
+                2 -> {
+                    val remote = full(e.name)
+                    path.text = "Mengunduh ${e.name}…"
+                    job {
+                        val out = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        out.mkdirs()
+                        download(remote, e.isDir, out)
+                        act.runOnUiThread { toast("Tersimpan di Download") }
+                    }
                 }
-            } else AlertDialog.Builder(act).setTitle("Hapus ${e.name} dari VPS?")
-                .setPositiveButton("Hapus") { _, _ -> run {
-                    exec("if [ -d $remote ] && [ ! -L $remote ]; then rmdir $remote; else rm -f $remote; fi")
-                } }
-                .setNegativeButton("Batal", null).show()
+                else -> delete(listOf(e))
+            }
         }.show()
     }
 

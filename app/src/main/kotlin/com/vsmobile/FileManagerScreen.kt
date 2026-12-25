@@ -40,16 +40,11 @@ class FileManagerScreen(
     private val roots = listOf(home, prefix, sdcard)
 
     private var dir: File = if (sdcard.canRead()) sdcard else home
-    private var clip: File?
-        get() = FileClip.file
-        set(v) { FileClip.file = v }
-    private var clipMove = false
     private val items = mutableListOf<File>()
     private var rootView: View? = null
     private lateinit var pathView: TextView
     private lateinit var emptyView: TextView
-    private lateinit var pasteBtn: Button
-    private lateinit var adapter: BaseAdapter
+    private lateinit var z: ZList
 
     private val dateFmt = SimpleDateFormat("dd MMM yy HH:mm", Locale.getDefault())
 
@@ -89,8 +84,6 @@ class FileManagerScreen(
             textSize = 14f; setTextColor(Color.parseColor(Ui.MUTED)); gravity = Gravity.CENTER
             setPadding(dp(24), dp(32), dp(24), dp(32))
         }
-        pasteBtn = Ui.chip(act, "Tempel") { paste() }.apply { visibility = View.GONE }
-
         val places = row(listOf(
             Ui.chip(act, "Home") { go(home) },
             Ui.chip(act, "Sistem (usr)") { go(prefix) },
@@ -100,46 +93,22 @@ class FileManagerScreen(
             Ui.chip(act, "↑ Naik") { if (!goUp()) toast("Sudah di paling atas") },
             Ui.chip(act, "+ Folder") { newItem(true) },
             Ui.chip(act, "+ File") { newItem(false) },
-            pasteBtn,
             Ui.chip(act, "Buka di terminal") {
                 val lp = linuxPath(dir)
                 if (lp != null) onOpenInTerminal(lp) else toast("Folder ini tidak bisa dibuka di terminal")
             }
         ))
 
-        adapter = object : BaseAdapter() {
-            override fun getCount() = items.size
-            override fun getItem(p: Int) = items[p]
-            override fun getItemId(p: Int) = p.toLong()
-            override fun getView(p: Int, convert: View?, parent: ViewGroup?): View {
-                val f = items[p]
-                val r = (convert as? LinearLayout) ?: LinearLayout(act).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    addView(TextView(act).apply { textSize = 15f; setTextColor(Color.parseColor(Ui.TEXT)); maxLines = 1 })
-                    addView(TextView(act).apply { textSize = 11f; setTextColor(Color.parseColor(Ui.MUTED)) })
-                }
-                val link = Files.isSymbolicLink(f.toPath())
-                val d = isDir(f)
-                (r.getChildAt(0) as TextView).text = (if (link) "🔗 " else if (d) "📁 " else "📄 ") + f.name
-                val date = dateFmt.format(Date(f.lastModified()))
-                (r.getChildAt(1) as TextView).text = if (d) date else human(f.length()) + "  •  " + date
-                return r
-            }
-        }
-        val list = ListView(act).apply {
-            adapter = this@FileManagerScreen.adapter
-            divider = ColorDrawable(Color.parseColor("#26262b")); dividerHeight = 1
-            setOnItemClickListener { _, _, pos, _ -> onTap(items[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> actions(items[pos]); true }
-        }
-
+        z = ZList(act, { onTap(items[it]) }, { actions(items[it]) }, listOf(
+            "Salin" to { copy(false) }, "Potong" to { copy(true) },
+            "Tempel" to { paste() }, "Hapus" to { deleteSelected() }
+        ))
         val root = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor(Ui.BG))
             addView(places); addView(tools); addView(pathView)
             addView(emptyView)
-            addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(z, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         refresh()
         return root
@@ -156,8 +125,10 @@ class FileManagerScreen(
             else -> ""
         }
         emptyView.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        pasteBtn.visibility = if (clip != null) View.VISIBLE else View.GONE
-        adapter.notifyDataSetChanged()
+        z.set(items.map {
+            val date = dateFmt.format(Date(it.lastModified()))
+            ZItem(it.name, isDir(it), if (isDir(it)) date else human(it.length()) + "  •  " + date)
+        })
     }
 
     private fun go(f: File) { dir = f; refresh() }
@@ -180,8 +151,8 @@ class FileManagerScreen(
         val lp = linuxPath(f)
         if (d && lp != null) o.add("Buka di terminal" to { onOpenInTerminal(lp) })
         if (!d && f.length() <= EditorActivity.MAX_BYTES) o.add("Edit teks" to { edit(f) })
-        o.add("Salin" to { clip = f; clipMove = false; refresh(); toast("Salin: ${f.name}. Buka folder tujuan lalu tekan Tempel.") })
-        o.add("Pindahkan" to { clip = f; clipMove = true; refresh(); toast("Pindah: ${f.name}. Buka folder tujuan lalu tekan Tempel.") })
+        o.add("Salin" to { setClip(listOf(f), false) })
+        o.add("Pindahkan" to { setClip(listOf(f), true) })
         o.add("Ganti nama" to { rename(f) })
         o.add("Hapus" to { delete(f) })
         o.add("Info" to { info(f) })
@@ -274,27 +245,54 @@ class FileManagerScreen(
         }
     }
 
+    private fun setClip(l: List<File>, cut: Boolean) {
+        FileClip.clear(); FileClip.files = l; FileClip.cut = cut
+        refresh()
+        toast("${l.size} item. Buka folder tujuan lalu tekan Tempel.")
+    }
+
+    private fun picked() = z.selected.map { items[it] }
+
+    private fun copy(cut: Boolean) {
+        if (picked().isEmpty()) toast("Ketuk ikon folder/file untuk memilih") else setClip(picked(), cut)
+    }
+
+    private fun deleteSelected() {
+        val l = picked()
+        if (l.isEmpty()) return toast("Belum ada yang dipilih")
+        AlertDialog.Builder(act).setTitle("Hapus ${l.size} item beserta isinya?")
+            .setPositiveButton("Hapus") { _, _ ->
+                Thread {
+                    val err = try { l.forEach { Bootstrap.rmrf(it) }; null } catch (e: Exception) { e.toString() }
+                    act.runOnUiThread { if (err != null) toast("Gagal: $err"); refresh() }
+                }.start()
+            }
+            .setNegativeButton("Batal", null).show()
+    }
+
     private fun paste() {
-        val src = clip ?: return
         val target = dir
-        if (isDir(src) && (target.absolutePath == src.absolutePath || target.absolutePath.startsWith(src.absolutePath + "/"))) {
-            toast("Folder tidak bisa disalin ke dalam dirinya sendiri"); return
-        }
-        var dst = File(target, src.name)
-        if (clipMove && dst.absolutePath == src.absolutePath) { clip = null; refresh(); return }
-        var n = 1
-        while (dst.exists()) { dst = File(target, "${src.name} ($n)"); n++ }
-        val move = clipMove
+        FileClip.pull?.let { pull -> toast("Mengunduh dari VPS..."); pull(target) { refresh() }; return }
+        val list = FileClip.files
+        if (list.isEmpty()) return toast("Clipboard kosong")
+        val move = FileClip.cut
         toast(if (move) "Memindahkan..." else "Menyalin...")
         Thread {
             val err = try {
-                if (move) {
-                    if (!src.renameTo(dst)) { copyRec(src, dst); Bootstrap.rmrf(src) }
-                } else copyRec(src, dst)
+                for (src in list) {
+                    if (src.isDirectory && (target.absolutePath + "/").startsWith(src.absolutePath + "/"))
+                        error("Folder tidak bisa disalin ke dalam dirinya sendiri")
+                    var dst = File(target, src.name)
+                    if (move && dst.absolutePath == src.absolutePath) continue
+                    var n = 1
+                    while (dst.exists()) { dst = File(target, "${src.name} ($n)"); n++ }
+                    if (!move) copyRec(src, dst)
+                    else if (!src.renameTo(dst)) { copyRec(src, dst); Bootstrap.rmrf(src) }
+                }
                 null
-            } catch (e: Exception) { e.toString() }
+            } catch (e: Exception) { e.message }
             act.runOnUiThread {
-                if (err == null) { if (move) clip = null; toast("Selesai") } else toast("Gagal: $err")
+                if (err == null) { if (move) FileClip.clear(); toast("Selesai") } else toast("Gagal: $err")
                 refresh()
             }
         }.start()
