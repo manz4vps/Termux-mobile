@@ -31,6 +31,7 @@ class EditorActivity : Activity() {
         window.navigationBarColor = Color.parseColor("#000000")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         val path = intent.getStringExtra("path")
         if (path == null) { finish(); return }
         file = File(path)
@@ -63,6 +64,13 @@ class EditorActivity : Activity() {
         web.settings.setSupportZoom(false)
         web.settings.textZoom = 100
         web.webChromeClient = WebChromeClient()
+        // tampil setelah halaman siap, tanpa kedipan setengah jadi
+        web.alpha = 0f
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                web.animate().alpha(1f).setDuration(120).start()
+            }
+        }
         web.addJavascriptInterface(Bridge(), "Native")
         setContentView(web)
 
@@ -107,6 +115,14 @@ class EditorActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         web.evaluateJavascript("window.requestClose && window.requestClose()", null)
+    }
+
+    override fun finish() {
+        // tutup keyboard dulu supaya layar di belakang tidak loncat
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            .hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        super.finish()
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     override fun onDestroy() {

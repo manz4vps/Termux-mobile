@@ -302,6 +302,8 @@ class MainActivity : Activity() {
         refreshSessions()
         showPage(Page.TERM)
         startPing()
+        // panaskan WebView sekali supaya buka editor pertama tidak patah-patah
+        ui.postDelayed({ try { android.webkit.WebView(applicationContext).destroy() } catch (_: Exception) {} }, 1500)
     }
 
     /** Perlebar area geser dari tepi kiri supaya gampang ditarik (dan tidak bentrok dengan gestur Back). */
@@ -543,7 +545,7 @@ class MainActivity : Activity() {
         pingThread = Thread {
             while (pingOn) {
                 val ssh = NetInfo.sshTarget() ?: vps?.target
-                val ms = if (ssh != null) NetInfo.tcpPing(ssh.first, ssh.second)
+                val ms = if (ssh != null) NetInfo.tcpPing(ssh.first, ssh.second) ?: NetInfo.ping(ssh.first)
                     else NetInfo.ping(NetInfo.gateway(this) ?: "1.1.1.1")
                 ui.post {
                     pingText?.let {
