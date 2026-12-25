@@ -32,27 +32,32 @@ object NetInfo {
     } catch (_: Exception) { null }
 
     /** Host & port dari proses ssh terbaru milik app ini, atau null. */
-    fun sshTarget(): Pair<String, Int>? {
+    fun sshTarget(): Pair<String, Int>? = sshLogin()?.let { it.second to it.third }
+
+    /** (user, host, port) dari proses ssh terbaru; user kosong kalau tidak ditulis. */
+    fun sshLogin(): Triple<String, String, Int>? {
         val procs = File("/proc").listFiles()?.filter { it.name.toIntOrNull() != null }
             ?.sortedByDescending { it.name.toInt() } ?: return null
         for (p in procs) {
             val a = try { File(p, "cmdline").readText().split('\u0000').filter { it.isNotEmpty() } } catch (_: Exception) { continue }
             if (a.firstOrNull()?.substringAfterLast('/') != "ssh") continue
             var port = 22
+            var user = ""
             var i = 1
             while (i < a.size) {
                 val s = a[i]
                 if (s.startsWith("-")) {
                     if (s.length >= 2 && s[1] in "BbcDEeFIiJLlmOoPpQRSWw") {
                         val v = if (s.length > 2) s.substring(2) else a.getOrNull(++i)
+                        if (s[1] == 'l') user = v ?: ""
                         if (s[1] == 'p') port = v?.toIntOrNull() ?: 22
                     }
                 } else {
                     if (s.startsWith("ssh://")) {
                         val u = java.net.URI(s)
-                        return u.host?.let { it to (if (u.port > 0) u.port else port) }
+                        return u.host?.let { Triple(u.userInfo ?: user, it, if (u.port > 0) u.port else port) }
                     }
-                    return s.substringAfterLast('@') to port
+                    return Triple(s.substringBeforeLast('@', user), s.substringAfterLast('@'), port)
                 }
                 i++
             }

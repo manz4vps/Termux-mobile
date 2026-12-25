@@ -97,7 +97,27 @@ class SftpScreen(private val act: Activity) {
         }
         list.setOnItemLongClickListener { _, _, i, _ -> actions(items[i]); true }
         root = this
-        login()
+        // dipanggil setiap halaman File VPS dibuka
+        addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { autoConnect() }
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
+    }
+
+    private var current = ""
+    private val passwords = HashMap<String, String>() // hanya di memori
+
+    private fun autoConnect() {
+        val t = NetInfo.sshLogin()
+        if (t == null) {
+            if (session?.isConnected == true) run {} else login()
+            return
+        }
+        val (u, h, p) = t
+        val user = u.ifEmpty { prefs.getString("sftpUser", "root")!! }
+        val key = "$user@$h:$p"
+        if (key == current && session?.isConnected == true) run {}
+        else connect(h, p, user, passwords[key] ?: "")
     }
 
     private fun full(name: String) = dir.trimEnd('/') + "/" + name
@@ -115,13 +135,14 @@ class SftpScreen(private val act: Activity) {
     }
 
     private fun login() {
+        val ssh = NetInfo.sshLogin()
         val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         fun field(hint: String, value: String) = EditText(act).also {
             it.hint = hint; it.setText(value); it.isSingleLine = true; box.addView(it)
         }
-        val host = field("IP / host VPS", prefs.getString("sftpHost", "")!!)
-        val port = field("Port", prefs.getString("sftpPort", "22")!!)
-        val user = field("User", prefs.getString("sftpUser", "root")!!)
+        val host = field("IP / host VPS", ssh?.second ?: prefs.getString("sftpHost", "")!!)
+        val port = field("Port", ssh?.third?.toString() ?: prefs.getString("sftpPort", "22")!!)
+        val user = field("User", ssh?.first?.ifEmpty { null } ?: prefs.getString("sftpUser", "root")!!)
         val pass = field("Password (kosongkan kalau pakai SSH key)", "")
         pass.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         AlertDialog.Builder(act).setTitle("Konek VPS").setView(box)
@@ -131,6 +152,11 @@ class SftpScreen(private val act: Activity) {
                 val p = port.text.toString().toIntOrNull() ?: 22
                 val u = user.text.toString().trim()
                 val pw = pass.text.toString()
+                connect(h, p, u, pw)
+            }.show()
+    }
+
+    private fun connect(h: String, p: Int, u: String, pw: String) {
                 prefs.edit().putString("sftpHost", h).putString("sftpPort", "$p").putString("sftpUser", u).apply()
                 path.text = "Menyambung ke $h…"
                 io.execute {
@@ -142,7 +168,7 @@ class SftpScreen(private val act: Activity) {
                         if (pw.isEmpty()) listOf("id_ed25519", "id_ecdsa", "id_rsa").map { File(ssh, it) }
                             .filter { it.exists() }.forEach { j.addIdentity(it.path) }
                         val s = j.getSession(u, h, p)
-                        s.setPassword(pw)
+                        if (pw.isNotEmpty()) s.setPassword(pw)
                         // host baru dipercaya sekali; kalau kuncinya berubah, ditolak
                         s.userInfo = object : UserInfo {
                             override fun getPassphrase(): String? = null
@@ -157,12 +183,18 @@ class SftpScreen(private val act: Activity) {
                         s.connect(15000)
                         session = s
                         dir = exec("pwd").trimEnd('\n'); target = h to p
+                        current = "$u@$h:$p"
+                        if (pw.isNotEmpty()) passwords[current] = pw
                         run {}
                     } catch (e: Exception) {
-                        act.runOnUiThread { path.text = "Belum konek"; toast("Gagal konek: ${e.message}") }
+                        act.runOnUiThread {
+                            path.text = "Belum konek"
+                            // belum punya key / password salah: minta password
+                            if (e.message?.contains("Auth") == true) login()
+                            if (pw.isNotEmpty() || e.message?.contains("Auth") != true) toast("Gagal konek: ${e.message}")
+                        }
                     }
                 }
-            }.show()
     }
 
     private fun upload(src: File, dst: String) {
