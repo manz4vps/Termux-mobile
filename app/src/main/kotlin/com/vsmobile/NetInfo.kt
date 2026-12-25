@@ -40,7 +40,7 @@ object NetInfo {
             ?.sortedByDescending { it.name.toInt() } ?: return null
         for (p in procs) {
             val a = try { File(p, "cmdline").readText().split('\u0000').filter { it.isNotEmpty() } } catch (_: Exception) { continue }
-            if (a.firstOrNull()?.substringAfterLast('/') != "ssh") continue
+            if (a.firstOrNull()?.substringAfterLast('/') !in listOf("ssh", "dbclient")) continue
             var port = 22
             var user = ""
             var i = 1

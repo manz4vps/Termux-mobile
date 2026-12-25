@@ -549,7 +549,7 @@ class MainActivity : Activity() {
                     else NetInfo.ping(NetInfo.gateway(this) ?: "1.1.1.1")
                 ui.post {
                     pingText?.let {
-                        it.text = (if (ssh != null) "SSH " else "") + (if (ms == null) "timeout" else "${ms}ms")
+                        it.text = (if (ssh != null) "SSH ${ssh.first} " else "") + (if (ms == null) "timeout" else "${ms}ms")
                         it.setTextColor(col(when {
                             ms == null || ms > 300 -> Ui.RED
                             ssh == null -> Ui.MUTED

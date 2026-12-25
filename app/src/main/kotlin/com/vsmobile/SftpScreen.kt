@@ -187,7 +187,7 @@ class SftpScreen(private val act: Activity) {
                         s.connect(15000)
                         session = s
                         // HP (Android): mulai di penyimpanan internal; VPS: di home
-                        dir = exec("d=/storage/emulated/0; if ls $d >/dev/null 2>&1; then echo $d; else pwd; fi").trimEnd('\n'); target = h to p
+                        dir = exec("d=/storage/emulated/0; if ls \$d >/dev/null 2>&1; then echo \$d; else pwd; fi").trimEnd('\n'); target = h to p
                         current = "$u@$h:$p"
                         if (pw.isNotEmpty()) passwords[current] = pw
                         run {}
