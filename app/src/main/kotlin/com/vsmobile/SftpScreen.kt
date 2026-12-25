@@ -10,6 +10,8 @@ import com.jcraft.jsch.*
 import java.io.*
 import java.util.concurrent.Executors
 
+class Entry(val name: String, val isDir: Boolean, val size: Long)
+
 /** File manager VPS lewat perintah shell SSH (tidak butuh SFTP). Jaringan di satu thread. */
 class SftpScreen(private val act: Activity) {
     private val io = Executors.newSingleThreadExecutor()
@@ -20,9 +22,9 @@ class SftpScreen(private val act: Activity) {
         private set
     private val prefs = act.getSharedPreferences("vs", Activity.MODE_PRIVATE)
     private val path = TextView(act)
-    private val z: ZList = ZList(act, { open(it) }, { actions(items[it]) }, listOf(
+    private val zlist: ZList = ZList(act, { open(it) }, { actions(items[it]) }, listOf(
         "Salin" to { copy(false) }, "Potong" to { copy(true) },
-        "Tempel" to { paste() }, "Hapus" to { delete(z.selected.map { items[it] }) }
+        "Tempel" to { paste() }, "Hapus" to { delete(picked()) }
     ))
     private var root: View? = null
 
@@ -74,7 +76,7 @@ class SftpScreen(private val act: Activity) {
     private fun show(all: List<Entry>) {
         items = all
         path.text = dir
-        z.set(all.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
+        zlist.set(all.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
     }
 
     fun view(): View = root ?: LinearLayout(act).apply {
@@ -90,7 +92,7 @@ class SftpScreen(private val act: Activity) {
         addView(places)
         path.setPadding(Ui.dp(act, 12), Ui.dp(act, 8), Ui.dp(act, 12), Ui.dp(act, 8))
         addView(path)
-        addView(z, LinearLayout.LayoutParams(-1, 0, 1f))
+        addView(zlist, LinearLayout.LayoutParams(-1, 0, 1f))
         root = this
         // dipanggil setiap halaman File VPS dibuka
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -209,7 +211,9 @@ class SftpScreen(private val act: Activity) {
         }
     }
 
-    private fun copy(cut: Boolean) = setClip(z.selected.map { items[it] }, cut)
+    private fun picked(): List<Entry> = zlist.selected.map { items[it] }
+
+    private fun copy(cut: Boolean) = setClip(picked(), cut)
 
     private fun setClip(l: List<Entry>, cut: Boolean) {
         if (l.isEmpty()) return toast("Ketuk ikon folder/file untuk memilih")
@@ -224,7 +228,7 @@ class SftpScreen(private val act: Activity) {
                 } catch (e: Exception) { act.runOnUiThread { toast("Gagal: ${e.message}"); done() } }
             }
         }
-        z.set(items.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
+        zlist.set(items.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
         toast("${l.size} item disalin. Tempel di File VPS atau File HP.")
     }
 

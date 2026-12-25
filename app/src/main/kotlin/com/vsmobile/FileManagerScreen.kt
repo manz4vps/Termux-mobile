@@ -44,7 +44,7 @@ class FileManagerScreen(
     private var rootView: View? = null
     private lateinit var pathView: TextView
     private lateinit var emptyView: TextView
-    private lateinit var z: ZList
+    private lateinit var zlist: ZList
 
     private val dateFmt = SimpleDateFormat("dd MMM yy HH:mm", Locale.getDefault())
 
@@ -99,7 +99,7 @@ class FileManagerScreen(
             }
         ))
 
-        z = ZList(act, { onTap(items[it]) }, { actions(items[it]) }, listOf(
+        zlist = ZList(act, { onTap(items[it]) }, { actions(items[it]) }, listOf(
             "Salin" to { copy(false) }, "Potong" to { copy(true) },
             "Tempel" to { paste() }, "Hapus" to { deleteSelected() }
         ))
@@ -108,7 +108,7 @@ class FileManagerScreen(
             setBackgroundColor(Color.parseColor(Ui.BG))
             addView(places); addView(tools); addView(pathView)
             addView(emptyView)
-            addView(z, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(zlist, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         refresh()
         return root
@@ -125,7 +125,7 @@ class FileManagerScreen(
             else -> ""
         }
         emptyView.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        z.set(items.map {
+        zlist.set(items.map {
             val date = dateFmt.format(Date(it.lastModified()))
             ZItem(it.name, isDir(it), if (isDir(it)) date else human(it.length()) + "  •  " + date)
         })
@@ -251,7 +251,7 @@ class FileManagerScreen(
         toast("${l.size} item. Buka folder tujuan lalu tekan Tempel.")
     }
 
-    private fun picked() = z.selected.map { items[it] }
+    private fun picked() = zlist.selected.map { items[it] }
 
     private fun copy(cut: Boolean) {
         if (picked().isEmpty()) toast("Ketuk ikon folder/file untuk memilih") else setClip(picked(), cut)
