@@ -33,7 +33,7 @@ import androidx.customview.widget.ViewDragHelper
 import androidx.drawerlayout.widget.DrawerLayout
 
 class MainActivity : Activity() {
-    private enum class Page { TERM, FILES, PORTS, SETTINGS }
+    private enum class Page { TERM, FILES, VPS, PORTS, SETTINGS }
 
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vs", MODE_PRIVATE) }
@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     private var host: TermHost? = null
     private var files: FileManagerScreen? = null
     private var ports: PortScreen? = null
+    private var vps: SftpScreen? = null
     private var page = Page.TERM
     private var drawer: DrawerLayout? = null
     private var termColumn: View? = null
@@ -229,6 +230,7 @@ class MainActivity : Activity() {
             showPage(Page.TERM)
         }
         ports = PortScreen(this)
+        vps?.close(); vps = SftpScreen(this)
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -356,7 +358,8 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(10), dp(16), dp(6)) })
 
         box.addView(sectionLabel("MENU"))
-        box.addView(menuRow("📁   File manager") { showPage(Page.FILES) })
+        box.addView(menuRow("📁   File HP") { showPage(Page.FILES) })
+        box.addView(menuRow("🌐   File VPS (SSH)") { showPage(Page.VPS) })
         box.addView(menuRow("🔌   Port & proses") { showPage(Page.PORTS) })
         box.addView(menuRow("⚙   Setelan") { showPage(Page.SETTINGS) })
         box.addView(menuRow("⏻   Keluar") { confirmQuit() })
@@ -418,11 +421,12 @@ class MainActivity : Activity() {
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(window.decorView.windowToken, 0)
         tc.visibility = View.INVISIBLE
         ph.visibility = View.VISIBLE
-        pageTitle?.text = when (p) { Page.FILES -> "File manager"; Page.PORTS -> "Port & proses"; else -> "Setelan" }
+        pageTitle?.text = when (p) { Page.FILES -> "File HP"; Page.VPS -> "File VPS"; Page.PORTS -> "Port & proses"; else -> "Setelan" }
         val c = pageContent ?: return
         c.removeAllViews()
         val v: View = when (p) {
             Page.FILES -> files!!.view()
+            Page.VPS -> vps!!.view()
             Page.PORTS -> ports!!.view()
             else -> makeSettings()
         }
@@ -538,12 +542,18 @@ class MainActivity : Activity() {
         pingOn = true
         pingThread = Thread {
             while (pingOn) {
-                val gw = NetInfo.gateway(this)
-                val ms = NetInfo.ping(gw ?: "1.1.1.1")
+                val ssh = NetInfo.sshTarget() ?: vps?.target
+                val ms = if (ssh != null) NetInfo.tcpPing(ssh.first, ssh.second)
+                    else NetInfo.ping(NetInfo.gateway(this) ?: "1.1.1.1")
                 ui.post {
                     pingText?.let {
-                        it.text = if (ms == null) "timeout" else "${ms}ms"
-                        it.setTextColor(col(if (ms == null) Ui.RED else Ui.MUTED))
+                        it.text = (if (ssh != null) "SSH " else "") + (if (ms == null) "timeout" else "${ms}ms")
+                        it.setTextColor(col(when {
+                            ms == null || ms > 300 -> Ui.RED
+                            ssh == null -> Ui.MUTED
+                            ms > 120 -> Ui.YELLOW
+                            else -> Ui.GREEN
+                        }))
                     }
                 }
                 try { Thread.sleep(3000) } catch (_: InterruptedException) { break }
@@ -616,6 +626,7 @@ class MainActivity : Activity() {
         if (dl != null && dl.isDrawerOpen(Gravity.START)) { dl.closeDrawer(Gravity.START); return }
         if (inMain && page != Page.TERM) {
             if (page == Page.FILES && files?.goUp() == true) return
+            if (page == Page.VPS && vps?.goUp() == true) return
             showPage(Page.TERM)
             return
         }

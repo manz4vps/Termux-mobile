@@ -40,7 +40,9 @@ class FileManagerScreen(
     private val roots = listOf(home, prefix, sdcard)
 
     private var dir: File = home
-    private var clip: File? = null
+    private var clip: File?
+        get() = FileClip.file
+        set(v) { FileClip.file = v }
     private var clipMove = false
     private val items = mutableListOf<File>()
     private var rootView: View? = null

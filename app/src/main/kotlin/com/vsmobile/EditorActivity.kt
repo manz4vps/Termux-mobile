@@ -27,8 +27,8 @@ class EditorActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = Color.parseColor("#0f172a")
-        window.navigationBarColor = Color.parseColor("#0f172a")
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.parseColor("#000000")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         val path = intent.getStringExtra("path")
@@ -56,7 +56,7 @@ class EditorActivity : Activity() {
         crlf = content.contains("\r\n")
 
         web = WebView(this)
-        web.setBackgroundColor(Color.parseColor("#0f172a"))
+        web.setBackgroundColor(Color.parseColor("#000000"))
         web.overScrollMode = WebView.OVER_SCROLL_NEVER
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true

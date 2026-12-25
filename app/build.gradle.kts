@@ -57,6 +57,7 @@ android {
 }
 
 dependencies {
+    implementation("com.github.mwiede:jsch:0.2.20")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("androidx.customview:customview:1.1.0")
