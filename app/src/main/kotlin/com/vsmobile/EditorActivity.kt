@@ -22,6 +22,7 @@ class EditorActivity : Activity() {
     private var crlf = false
 
     companion object {
+        var onSaved: ((File) -> Unit)? = null
         const val MAX_BYTES = 5L * 1024 * 1024
     }
 
@@ -91,6 +92,7 @@ class EditorActivity : Activity() {
         fun save(text: String): String = try {
             val out = if (crlf) text.replace("\r\n", "\n").replace("\n", "\r\n") else text
             file.writeText(out)
+            onSaved?.invoke(file)
             "ok"
         } catch (e: Exception) { e.toString() }
 

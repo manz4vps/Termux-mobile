@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private var pageContent: FrameLayout? = null
     private var pageTitle: TextView? = null
     private var sessionBox: LinearLayout? = null
+    private var placesBox: LinearLayout? = null
     private var pingText: TextView? = null
     private var ctrlBtn: Button? = null
     private var altBtn: Button? = null
@@ -349,7 +350,10 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(10), 0, 0, 0)
             })
         })
-        box.addView(sectionLabel("SESI"))
+        val places = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        placesBox = places
+        box.addView(places)
+        box.addView(menuRow("⌨   Terminal") { showPage(Page.TERM) })
         val sessions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         sessionBox = sessions
         box.addView(sessions, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), 0) })
@@ -359,11 +363,8 @@ class MainActivity : Activity() {
             drawer?.closeDrawer(Gravity.START)
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(10), dp(16), dp(6)) })
 
-        box.addView(sectionLabel("MENU"))
-        box.addView(menuRow("📁   File HP") { showPage(Page.FILES) })
-        box.addView(menuRow("🌐   File VPS (SSH)") { showPage(Page.VPS) })
         box.addView(menuRow("🔌   Port & proses") { showPage(Page.PORTS) })
-        box.addView(menuRow("⚙   Setelan") { showPage(Page.SETTINGS) })
+        box.addView(menuRow("⚙   Pengaturan") { showPage(Page.SETTINGS) })
         box.addView(menuRow("⏻   Keluar") { confirmQuit() })
 
         return ScrollView(this).apply {
@@ -373,7 +374,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun placeRow(folder: Boolean, title: String, sub: String, onClick: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(9), dp(14), dp(9))
+        addView(ImageView(this@MainActivity).apply { setImageDrawable(FileIcon(folder)) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        addView(TextView(this@MainActivity).apply {
+            text = if (sub.isEmpty()) title else "$title\n$sub"
+            textSize = 14f; maxLines = 2; setTextColor(col(Ui.TEXT)); setPadding(dp(12), 0, 0, 0)
+        })
+        setOnClickListener { drawer?.closeDrawer(Gravity.START); onClick() }
+    }
+
+    private fun refreshPlaces() {
+        val box = placesBox ?: return
+        val fm = files ?: return
+        box.removeAllViews()
+        fun go(f: java.io.File) { fm.setDir(f); showPage(Page.FILES) }
+        val sd = android.os.Environment.getExternalStorageDirectory()
+        val used = try {
+            android.os.StatFs(sd.path).let { "${100 - it.availableBytes * 100 / it.totalBytes}% digunakan" }
+        } catch (_: Exception) { "" }
+        box.addView(placeRow(true, "Beranda", "") { go(java.io.File(Termux.HOME)) })
+        box.addView(placeRow(true, "Penyimpanan Utama", used) { go(sd) })
+        box.addView(placeRow(true, "Keranjang Sampah", "") { go(fm.trash) })
+        val server = vps?.target ?: NetInfo.sshTarget()
+        box.addView(placeRow(false, server?.first ?: "Server SSH", server?.let { "port ${it.second}" } ?: "File VPS") { showPage(Page.VPS) })
+    }
+
     private fun refreshSessions() {
+        refreshPlaces()
         val b = sessionBox ?: return
         b.removeAllViews()
         val cur = host?.current

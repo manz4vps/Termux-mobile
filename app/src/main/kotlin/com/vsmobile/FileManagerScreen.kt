@@ -99,10 +99,8 @@ class FileManagerScreen(
             }
         ))
 
-        zlist = ZList(act, { onTap(items[it]) }, { actions(items[it]) }, listOf(
-            "Salin" to { copy(false) }, "Potong" to { copy(true) },
-            "Tempel" to { paste() }, "Hapus" to { deleteSelected() }
-        ))
+        zlist = ZList(act, { onTap(items[it]) }, { actions(items[it]) }, { copy(it) }, { paste() },
+            { deleteList(picked()) }, { rename(items[it]) })
         val root = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor(Ui.BG))
@@ -126,10 +124,13 @@ class FileManagerScreen(
         }
         emptyView.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         zlist.set(items.map {
-            val date = dateFmt.format(Date(it.lastModified()))
-            ZItem(it.name, isDir(it), if (isDir(it)) date else human(it.length()) + "  •  " + date)
+            ZItem(it.name, isDir(it), if (isDir(it)) "Folder" else human(it.length()),
+                dateFmt.format(Date(it.lastModified())))
         })
     }
+
+    fun setDir(f: File) { if (f == trash) f.mkdirs(); dir = f }
+    val trash get() = File(sdcard, ".ManzTrash")
 
     private fun go(f: File) { dir = f; refresh() }
 
@@ -154,7 +155,7 @@ class FileManagerScreen(
         o.add("Salin" to { setClip(listOf(f), false) })
         o.add("Pindahkan" to { setClip(listOf(f), true) })
         o.add("Ganti nama" to { rename(f) })
-        o.add("Hapus" to { delete(f) })
+        o.add("Hapus" to { deleteList(listOf(f)) })
         o.add("Info" to { info(f) })
         AlertDialog.Builder(act).setTitle(f.name)
             .setItems(o.map { it.first }.toTypedArray()) { _, i -> o[i].second() }
@@ -193,18 +194,6 @@ class FileManagerScreen(
         }
     }
 
-    private fun delete(f: File) {
-        AlertDialog.Builder(act).setTitle("Hapus ${f.name}?")
-            .setMessage("Ini tidak bisa dibatalkan." + if (isDir(f)) " Semua isi folder ikut terhapus." else "")
-            .setPositiveButton("Hapus") { _, _ ->
-                Thread {
-                    val err = try { Bootstrap.rmrf(f); null } catch (e: Exception) { e.toString() }
-                    act.runOnUiThread { if (err != null) toast("Gagal: $err"); refresh() }
-                }.start()
-            }
-            .setNegativeButton("Batal", null).show()
-    }
-
     private fun info(f: File) {
         val sb = StringBuilder()
         sb.append("Nama: ").append(f.name).append('\n')
@@ -219,6 +208,7 @@ class FileManagerScreen(
     }
 
     private fun edit(f: File) {
+        EditorActivity.onSaved = null
         act.startActivity(
             Intent(act, EditorActivity::class.java)
                 .putExtra("path", f.absolutePath)
@@ -257,13 +247,25 @@ class FileManagerScreen(
         if (picked().isEmpty()) toast("Ketuk ikon folder/file untuk memilih") else setClip(picked(), cut)
     }
 
-    private fun deleteSelected() {
-        val l = picked()
-        if (l.isEmpty()) return toast("Belum ada yang dipilih")
-        AlertDialog.Builder(act).setTitle("Hapus ${l.size} item beserta isinya?")
-            .setPositiveButton("Hapus") { _, _ ->
+    /** Hapus = pindah ke Keranjang Sampah; di dalam keranjang baru dihapus permanen. */
+    private fun deleteList(l: List<File>) {
+        if (l.isEmpty()) return
+        val forever = dir.absolutePath.startsWith(trash.absolutePath)
+        AlertDialog.Builder(act)
+            .setTitle(if (forever) "Hapus permanen ${l.size} item?" else "Pindahkan ${l.size} item ke Keranjang Sampah?")
+            .setPositiveButton("Ya") { _, _ ->
                 Thread {
-                    val err = try { l.forEach { Bootstrap.rmrf(it) }; null } catch (e: Exception) { e.toString() }
+                    val err = try {
+                        for (f in l) {
+                            if (forever || f == trash) { Bootstrap.rmrf(f); continue }
+                            trash.mkdirs()
+                            var dst = File(trash, f.name)
+                            var n = 1
+                            while (dst.exists()) dst = File(trash, "${f.name} (${n++})")
+                            if (!f.renameTo(dst)) { copyRec(f, dst); Bootstrap.rmrf(f) }
+                        }
+                        null
+                    } catch (e: Exception) { e.message }
                     act.runOnUiThread { if (err != null) toast("Gagal: $err"); refresh() }
                 }.start()
             }

@@ -10,7 +10,7 @@ import com.jcraft.jsch.*
 import java.io.*
 import java.util.concurrent.Executors
 
-class Entry(val name: String, val isDir: Boolean, val size: Long)
+class Entry(val name: String, val isDir: Boolean, val size: Long, val date: Long = 0)
 
 /** File manager VPS lewat perintah shell SSH (tidak butuh SFTP). Jaringan di satu thread. */
 class SftpScreen(private val act: Activity) {
@@ -22,10 +22,10 @@ class SftpScreen(private val act: Activity) {
         private set
     private val prefs = act.getSharedPreferences("vs", Activity.MODE_PRIVATE)
     private val path = TextView(act)
-    private val zlist: ZList = ZList(act, { open(it) }, { actions(items[it]) }, listOf(
-        "Salin" to { copy(false) }, "Potong" to { copy(true) },
-        "Tempel" to { paste() }, "Hapus" to { delete(picked()) }
-    ))
+    private val zlist: ZList by lazy {
+        ZList(act, { open(it) }, { actions(items[it]) }, { copy(it) }, { paste() },
+            { delete(picked()) }, { rename(items[it]) })
+    }
     private var root: View? = null
 
     private fun toast(t: String) = Toast.makeText(act, t, Toast.LENGTH_LONG).show()
@@ -52,13 +52,11 @@ class SftpScreen(private val act: Activity) {
     }
 
     private fun ls(d: String = dir): List<Entry> {
-        val script = "cd " + q(d) + " && ls . >/dev/null || exit 1; for f in * .[!.]* ..?*; do " +
-            "[ -e \"\$f\" ] || [ -L \"\$f\" ] || continue; t=f; n=0; " +
-            "if [ -d \"\$f\" ]; then t=d; else n=$(stat -L -c %s \"./\$f\" 2>/dev/null || echo 0); fi; " +
-            "printf '%s\\0%s\\0%s\\0' \$t \"\$n\" \"\$f\"; done"
-        return exec(script).split('\u0000').chunked(3).filter { it.size == 3 }
-            .map { Entry(it[2], it[0] == "d", it[1].trim().toLongOrNull() ?: 0) }
-            .sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
+        val script = "cd " + q(d) + " && ls . >/dev/null || exit 1; " +
+            "stat -L -c '%F|%s|%Y|%n' -- * .[!.]* ..?* 2>/dev/null; true"
+        return exec(script).lineSequence().map { it.split('|', limit = 4) }.filter { it.size == 4 }
+            .map { Entry(it[3], it[0] == "directory", it[1].toLongOrNull() ?: 0, it[2].toLongOrNull() ?: 0) }
+            .toList().sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
     }
 
     private fun job(work: () -> Unit) {
@@ -76,7 +74,14 @@ class SftpScreen(private val act: Activity) {
     private fun show(all: List<Entry>) {
         items = all
         path.text = dir
-        zlist.set(all.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
+        render()
+    }
+
+    private fun render() {
+        val fmt = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault())
+        zlist.set(items.map {
+            ZItem(it.name, it.isDir, if (it.isDir) "Folder" else "${it.size / 1024} KB", fmt.format(java.util.Date(it.date * 1000)))
+        })
     }
 
     fun view(): View = root ?: LinearLayout(act).apply {
@@ -123,8 +128,9 @@ class SftpScreen(private val act: Activity) {
     private fun open(i: Int) {
         val e = items[i]
         if (!e.isDir) return actions(e)
-        val next = full(e.name)
-        job { dir = exec("cd " + q(next) + " && pwd").trimEnd('\n') }
+        dir = full(e.name)
+        path.text = "Memuat…"
+        job {}
     }
 
     fun goUp(): Boolean {
@@ -228,7 +234,7 @@ class SftpScreen(private val act: Activity) {
                 } catch (e: Exception) { act.runOnUiThread { toast("Gagal: ${e.message}"); done() } }
             }
         }
-        zlist.set(items.map { ZItem(it.name, it.isDir, if (it.isDir) "folder" else "${it.size / 1024} KB") })
+        render()
         toast("${l.size} item disalin. Tempel di File VPS atau File HP.")
     }
 
@@ -275,7 +281,7 @@ class SftpScreen(private val act: Activity) {
     }
 
     private fun actions(e: Entry) {
-        val menu = arrayOf("Salin", "Potong", "Download ke HP", "Hapus")
+        val menu = arrayOf("Salin", "Pindahkan", "Download ke HP", "Hapus", "Edit teks")
         AlertDialog.Builder(act).setTitle(e.name).setItems(menu) { _, i ->
             when (i) {
                 0 -> setClip(listOf(e), false)
@@ -290,9 +296,40 @@ class SftpScreen(private val act: Activity) {
                         act.runOnUiThread { toast("Tersimpan di Download") }
                     }
                 }
-                else -> delete(listOf(e))
+                3 -> delete(listOf(e))
+                else -> edit(e)
             }
         }.show()
+    }
+
+    private fun edit(e: Entry) {
+        if (e.isDir || e.size > EditorActivity.MAX_BYTES) return toast("Tidak bisa diedit")
+        val remote = full(e.name)
+        path.text = "Membuka ${e.name}…"
+        job {
+            val f = File(File(act.cacheDir, "edit").apply { mkdirs() }, e.name)
+            f.outputStream().use { exec("cat < " + q(remote), output = it) }
+            EditorActivity.onSaved = { saved ->
+                io.execute {
+                    try { upload(saved, remote); act.runOnUiThread { toast("Tersimpan di server") } }
+                    catch (x: Exception) { act.runOnUiThread { toast("Gagal simpan ke server: ${x.message}") } }
+                }
+            }
+            act.runOnUiThread {
+                act.startActivity(android.content.Intent(act, EditorActivity::class.java)
+                    .putExtra("path", f.path).putExtra("display", remote))
+            }
+        }
+    }
+
+    private fun rename(e: Entry) {
+        val input = EditText(act).apply { setText(e.name) }
+        AlertDialog.Builder(act).setTitle("Ganti nama").setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                val n = input.text.toString().trim()
+                if (n.isEmpty() || '/' in n) toast("Nama tidak valid")
+                else job { exec("[ ! -e ${q(full(n))} ] && mv -- ${q(full(e.name))} ${q(full(n))}") }
+            }.setNegativeButton("Batal", null).show()
     }
 
     fun close() {
