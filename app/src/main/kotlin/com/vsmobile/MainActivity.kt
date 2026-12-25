@@ -259,7 +259,7 @@ class MainActivity : Activity() {
                 addView(TextView(this@MainActivity).apply {
                     text = "‹"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                     setPadding(dp(16), 0, dp(12), dp(3))
-                    setOnClickListener { onBackPressed() }
+                    setOnClickListener { showPage(Page.TERM) }
                 })
                 addView(title)
             }, LinearLayout.LayoutParams(-1, dp(48)))
@@ -365,7 +365,7 @@ class MainActivity : Activity() {
 
         box.addView(menuRow("🔌   Port & proses") { showPage(Page.PORTS) })
         box.addView(menuRow("⚙   Pengaturan") { showPage(Page.SETTINGS) })
-        box.addView(menuRow("⏻   Keluar") { confirmQuit() })
+        box.addView(menuRow("🚪   Keluar") { confirmQuit() })
 
         return ScrollView(this).apply {
             setBackgroundColor(col(Ui.PANEL))
@@ -394,9 +394,7 @@ class MainActivity : Activity() {
         val used = try {
             android.os.StatFs(sd.path).let { "${100 - it.availableBytes * 100 / it.totalBytes}% digunakan" }
         } catch (_: Exception) { "" }
-        box.addView(placeRow(true, "Beranda", "") { go(java.io.File(Termux.HOME)) })
         box.addView(placeRow(true, "Penyimpanan Utama", used) { go(sd) })
-        box.addView(placeRow(true, "Keranjang Sampah", "") { go(fm.trash) })
         val server = vps?.target ?: NetInfo.sshTarget()
         box.addView(placeRow(false, server?.first ?: "Server SSH", server?.let { "port ${it.second}" } ?: "File VPS") { showPage(Page.VPS) })
     }

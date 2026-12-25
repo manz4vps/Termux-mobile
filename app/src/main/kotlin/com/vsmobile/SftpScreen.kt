@@ -10,7 +10,7 @@ import com.jcraft.jsch.*
 import java.io.*
 import java.util.concurrent.Executors
 
-class Entry(val name: String, val isDir: Boolean, val size: Long, val date: Long = 0)
+data class Entry(val name: String, val isDir: Boolean, val size: Long, val date: Long = 0)
 
 /** File manager VPS lewat perintah shell SSH (tidak butuh SFTP). Jaringan di satu thread. */
 class SftpScreen(private val act: Activity) {
@@ -26,6 +26,9 @@ class SftpScreen(private val act: Activity) {
         ZList(act, { open(it) }, { actions(items[it]) }, { copy(it) }, { paste() },
             { delete(picked()) }, { rename(items[it]) })
     }
+    // daftar folder yang sudah pernah diambil, supaya buka folder langsung tampil
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, List<Entry>>()
+    private val ahead = Executors.newSingleThreadExecutor()
     private var root: View? = null
 
     private fun toast(t: String) = Toast.makeText(act, t, Toast.LENGTH_LONG).show()
@@ -54,17 +57,38 @@ class SftpScreen(private val act: Activity) {
     private fun ls(d: String = dir): List<Entry> {
         val script = "cd " + q(d) + " && ls . >/dev/null || exit 1; " +
             "stat -L -c '%F|%s|%Y|%n' -- * .[!.]* ..?* 2>/dev/null; true"
-        return exec(script).lineSequence().map { it.split('|', limit = 4) }.filter { it.size == 4 }
+        return parse(exec(script).lineSequence())
+    }
+
+    private fun parse(lines: Sequence<String>): List<Entry> =
+        lines.map { it.split('|', limit = 4) }.filter { it.size == 4 }
             .map { Entry(it[3], it[0] == "directory", it[1].toLongOrNull() ?: 0, it[2].toLongOrNull() ?: 0) }
             .toList().sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
+
+    /** Ambil isi semua subfolder sekaligus (satu perintah) di belakang layar. */
+    private fun prefetch(parent: String, children: List<Entry>) {
+        if (children.none { it.isDir }) return
+        ahead.execute {
+            try {
+                val script = "cd " + q(parent) + " || exit 1; for d in */ .[!.]*/; do [ -r \"\$d\" ] || continue; " +
+                    "echo \"@\$d\"; (cd \"./\$d\" && stat -L -c '%F|%s|%Y|%n' -- * .[!.]* ..?* 2>/dev/null); done; true"
+                exec(script).split("\n@").forEach { block ->
+                    val name = block.substringBefore('\n').removePrefix("@").removeSuffix("/")
+                    if (name.isNotEmpty() && name != "*" && name != ".[!.]*")
+                        cache[parent.trimEnd('/') + "/" + name] = parse(block.lineSequence().drop(1))
+                }
+            } catch (_: Exception) {} // gagal ambil duluan tidak masalah
+        }
     }
 
     private fun job(work: () -> Unit) {
         io.execute {
             try {
                 work()
-                val all = ls()
-                act.runOnUiThread { show(all) }
+                val d = dir
+                val all = ls(d)
+                cache[d] = all
+                act.runOnUiThread { if (d == dir) { if (all != items || path.text != d) show(all); prefetch(d, all) } }
             } catch (e: Exception) {
                 act.runOnUiThread { path.text = dir; toast("Gagal: ${e.message}") }
             }
@@ -128,15 +152,19 @@ class SftpScreen(private val act: Activity) {
     private fun open(i: Int) {
         val e = items[i]
         if (!e.isDir) return actions(e)
-        dir = full(e.name)
-        path.text = "Memuat…"
-        job {}
+        go(full(e.name))
+    }
+
+    private fun go(next: String) {
+        dir = next
+        val saved = cache[next]
+        if (saved != null) show(saved) else { show(emptyList()); path.text = "Membuka…" }
+        job {} // segarkan diam-diam
     }
 
     fun goUp(): Boolean {
-        if (session == null || dir == "/") return false
-        dir = dir.substringBeforeLast('/').ifEmpty { "/" }
-        job {}
+        if (session == null || dir == "/" || dir == "/storage/emulated/0") return false
+        go(dir.substringBeforeLast('/').ifEmpty { "/" })
         return true
     }
 
@@ -167,7 +195,7 @@ class SftpScreen(private val act: Activity) {
                 path.text = "Menyambung ke $h…"
                 io.execute {
                     try {
-                        session?.disconnect(); session = null; target = null
+                        session?.disconnect(); session = null; target = null; cache.clear()
                         val j = JSch()
                         val ssh = File(Termux.HOME, ".ssh").apply { mkdirs() }
                         j.setKnownHosts(File(ssh, "known_hosts_sftp").path)
@@ -335,5 +363,6 @@ class SftpScreen(private val act: Activity) {
     fun close() {
         session?.disconnect()
         io.shutdown()
+        ahead.shutdownNow()
     }
 }

@@ -129,13 +129,13 @@ class FileManagerScreen(
         })
     }
 
-    fun setDir(f: File) { if (f == trash) f.mkdirs(); dir = f }
-    val trash get() = File(sdcard, ".ManzTrash")
+    fun setDir(f: File) { dir = f }
 
     private fun go(f: File) { dir = f; refresh() }
 
     /** true kalau berhasil naik satu folder; false kalau sudah di akar. */
     fun goUp(): Boolean {
+        if (dir == sdcard) return false // berhenti di /storage/emulated/0
         if (roots.any { it.absolutePath == dir.absolutePath }) return false
         val p = dir.parentFile ?: return false
         go(p)
@@ -247,25 +247,13 @@ class FileManagerScreen(
         if (picked().isEmpty()) toast("Ketuk ikon folder/file untuk memilih") else setClip(picked(), cut)
     }
 
-    /** Hapus = pindah ke Keranjang Sampah; di dalam keranjang baru dihapus permanen. */
     private fun deleteList(l: List<File>) {
         if (l.isEmpty()) return
-        val forever = dir.absolutePath.startsWith(trash.absolutePath)
-        AlertDialog.Builder(act)
-            .setTitle(if (forever) "Hapus permanen ${l.size} item?" else "Pindahkan ${l.size} item ke Keranjang Sampah?")
-            .setPositiveButton("Ya") { _, _ ->
+        AlertDialog.Builder(act).setTitle("Hapus permanen ${l.size} item?")
+            .setMessage("Isi folder ikut terhapus dan tidak bisa dikembalikan.")
+            .setPositiveButton("Hapus") { _, _ ->
                 Thread {
-                    val err = try {
-                        for (f in l) {
-                            if (forever || f == trash) { Bootstrap.rmrf(f); continue }
-                            trash.mkdirs()
-                            var dst = File(trash, f.name)
-                            var n = 1
-                            while (dst.exists()) dst = File(trash, "${f.name} (${n++})")
-                            if (!f.renameTo(dst)) { copyRec(f, dst); Bootstrap.rmrf(f) }
-                        }
-                        null
-                    } catch (e: Exception) { e.message }
+                    val err = try { l.forEach { Bootstrap.rmrf(it) }; null } catch (e: Exception) { e.message }
                     act.runOnUiThread { if (err != null) toast("Gagal: $err"); refresh() }
                 }.start()
             }
