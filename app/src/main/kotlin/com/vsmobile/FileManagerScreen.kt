@@ -39,7 +39,7 @@ class FileManagerScreen(
     private val prefix = File(Termux.PREFIX)
     private val roots = listOf(home, prefix, sdcard)
 
-    private var dir: File = home
+    private var dir: File = if (sdcard.canRead()) sdcard else home
     private var clip: File?
         get() = FileClip.file
         set(v) { FileClip.file = v }

@@ -52,7 +52,7 @@ class SftpScreen(private val act: Activity) {
     }
 
     private fun ls(): List<Entry> {
-        val script = "cd " + q(dir) + " || exit 1; for f in * .[!.]* ..?*; do " +
+        val script = "cd " + q(dir) + " && ls . >/dev/null || exit 1; for f in * .[!.]* ..?*; do " +
             "[ -e \"\$f\" ] || [ -L \"\$f\" ] || continue; t=f; n=0; " +
             "if [ -d \"\$f\" ]; then t=d; else n=$(stat -L -c %s \"./\$f\" 2>/dev/null || echo 0); fi; " +
             "printf '%s\\0%s\\0%s\\0' \$t \"\$n\" \"\$f\"; done"
@@ -88,6 +88,10 @@ class SftpScreen(private val act: Activity) {
         bar.addView(Ui.chip(act, "📋 Tempel") { paste() })
         bar.addView(Ui.chip(act, "↻") { run {} })
         addView(bar)
+        val places = LinearLayout(act)
+        places.addView(Ui.chip(act, "Home") { run { dir = exec("cd && pwd").trimEnd('\n') } })
+        places.addView(Ui.chip(act, "Penyimpanan HP") { run { dir = exec("cd /storage/emulated/0 && ls . >/dev/null && pwd").trimEnd('\n') } })
+        addView(places)
         path.setPadding(Ui.dp(act, 12), Ui.dp(act, 8), Ui.dp(act, 12), Ui.dp(act, 8))
         addView(path)
         addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -182,7 +186,8 @@ class SftpScreen(private val act: Activity) {
                         s.serverAliveInterval = 30000
                         s.connect(15000)
                         session = s
-                        dir = exec("pwd").trimEnd('\n'); target = h to p
+                        // HP (Android): mulai di penyimpanan internal; VPS: di home
+                        dir = exec("d=/storage/emulated/0; if ls $d >/dev/null 2>&1; then echo $d; else pwd; fi").trimEnd('\n'); target = h to p
                         current = "$u@$h:$p"
                         if (pw.isNotEmpty()) passwords[current] = pw
                         run {}
