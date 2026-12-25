@@ -545,7 +545,7 @@ class MainActivity : Activity() {
         pingThread = Thread {
             while (pingOn) {
                 val ssh = NetInfo.sshTarget() ?: vps?.target
-                val ms = if (ssh != null) NetInfo.tcpPing(ssh.first, ssh.second) ?: NetInfo.ping(ssh.first)
+                val ms = if (ssh != null) NetInfo.ping(ssh.first)
                     else NetInfo.ping(NetInfo.gateway(this) ?: "1.1.1.1")
                 ui.post {
                     pingText?.let {

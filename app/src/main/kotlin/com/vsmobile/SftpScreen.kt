@@ -117,7 +117,8 @@ class SftpScreen(private val act: Activity) {
             if (session?.isConnected == true) run {} else login()
             return
         }
-        val (u, h, p) = t
+        val (u, h, sshPort) = t
+        val p = if (sshPort == 22) prefs.getInt("port_$h", 22) else sshPort
         val user = u.ifEmpty { prefs.getString("sftpUser", "root")!! }
         val key = "$user@$h:$p"
         if (key == current && session?.isConnected == true) run {}
@@ -145,7 +146,7 @@ class SftpScreen(private val act: Activity) {
             it.hint = hint; it.setText(value); it.isSingleLine = true; box.addView(it)
         }
         val host = field("IP / host VPS", ssh?.second ?: prefs.getString("sftpHost", "")!!)
-        val port = field("Port", ssh?.third?.toString() ?: prefs.getString("sftpPort", "22")!!)
+        val port = field("Port", ssh?.let { prefs.getInt("port_${it.second}", it.third).toString() } ?: prefs.getString("sftpPort", "22")!!)
         val user = field("User", ssh?.first?.ifEmpty { null } ?: prefs.getString("sftpUser", "root")!!)
         val pass = field("Password (kosongkan kalau pakai SSH key)", "")
         pass.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -189,13 +190,14 @@ class SftpScreen(private val act: Activity) {
                         // HP (Android): mulai di penyimpanan internal; VPS: di home
                         dir = exec("d=/storage/emulated/0; if ls \$d >/dev/null 2>&1; then echo \$d; else pwd; fi").trimEnd('\n'); target = h to p
                         current = "$u@$h:$p"
+                        prefs.edit().putInt("port_$h", p).apply()
                         if (pw.isNotEmpty()) passwords[current] = pw
                         run {}
                     } catch (e: Exception) {
                         act.runOnUiThread {
                             path.text = "Belum konek"
                             // belum punya key / password salah: minta password
-                            if (e.message?.contains("Auth") == true) login()
+                            if (e.message?.contains("Auth") == true || e.message?.contains("ConnectException") == true) login()
                             if (pw.isNotEmpty() || e.message?.contains("Auth") != true) toast("Gagal konek: ${e.message}")
                         }
                     }

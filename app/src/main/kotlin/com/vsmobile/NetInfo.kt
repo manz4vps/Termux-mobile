@@ -43,6 +43,7 @@ object NetInfo {
             if (a.firstOrNull()?.substringAfterLast('/') !in listOf("ssh", "dbclient")) continue
             var port = 22
             var user = ""
+            var dest: String? = null
             var i = 1
             while (i < a.size) {
                 val s = a[i]
@@ -50,17 +51,20 @@ object NetInfo {
                     if (s.length >= 2 && s[1] in "BbcDEeFIiJLlmOoPpQRSWw") {
                         val v = if (s.length > 2) s.substring(2) else a.getOrNull(++i)
                         if (s[1] == 'l') user = v ?: ""
+                        if (s[1] == 'o' && v != null && v.startsWith("Port=", true)) port = v.substring(5).toIntOrNull() ?: port
                         if (s[1] == 'p') port = v?.toIntOrNull() ?: 22
                     }
-                } else {
-                    if (s.startsWith("ssh://")) {
-                        val u = java.net.URI(s)
-                        return u.host?.let { Triple(u.userInfo ?: user, it, if (u.port > 0) u.port else port) }
-                    }
-                    return Triple(s.substringBeforeLast('@', user), s.substringAfterLast('@'), port)
-                }
+                } else if (dest == null) dest = s // opsi masih boleh ditulis setelah tujuan
+                else break // selebihnya perintah remote
                 i++
             }
+            val d = dest ?: continue
+            if (d.startsWith("ssh://")) {
+                val u = try { java.net.URI(d) } catch (_: Exception) { continue }
+                val h = u.host ?: continue
+                return Triple(u.userInfo ?: user, h, if (u.port > 0) u.port else port)
+            }
+            return Triple(d.substringBeforeLast('@', user), d.substringAfterLast('@'), port)
         }
         return null
     }
