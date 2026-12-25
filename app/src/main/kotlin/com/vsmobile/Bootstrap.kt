@@ -87,7 +87,25 @@ object Bootstrap {
         zip.delete()
         File(Termux.HOME).mkdirs()
         File(Termux.PREFIX, "tmp").mkdirs()
+        writeFirstRunUpgrade()
         progress("Selesai", 100)
+    }
+
+    /** Upgrade semua paket di terminal pertama, supaya library (mis. OpenSSL) tidak tertinggal. */
+    private fun writeFirstRunUpgrade() {
+        val dir = File(Termux.PREFIX, "etc/profile.d").apply { mkdirs() }
+        val script = File(dir, "zz-manzshell-upgrade.sh")
+        script.writeText(
+            """
+            echo "Memperbarui paket (sekali saja, butuh internet)..."
+            if pkg update -y && pkg upgrade -y -o Dpkg::Options::=--force-confold; then
+                rm -f "${script.path}"
+                echo "Paket sudah terbaru."
+            else
+                echo "Update gagal, dicoba lagi saat buka terminal berikutnya."
+            fi
+            """.trimIndent() + "\n"
+        )
     }
 
     // ---------- download (resume + coba ulang) ----------
