@@ -6,10 +6,10 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -17,6 +17,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -28,80 +29,105 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.net.HttpURLConnection
-import java.net.URL
+import androidx.customview.widget.ViewDragHelper
+import androidx.drawerlayout.widget.DrawerLayout
 
 class MainActivity : Activity() {
     private enum class Page { TERM, FILES, PORTS, SETTINGS }
 
-    private lateinit var installer: Installer
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vs", MODE_PRIVATE) }
     private var storagePromptShown = false
 
-    private val screens = mutableListOf<TerminalScreen>()
-    private var activeTerm: TerminalScreen? = null
+    private var host: TermHost? = null
     private var files: FileManagerScreen? = null
     private var ports: PortScreen? = null
     private var page = Page.TERM
-    private var content: FrameLayout? = null
-    private var pageBtns = mapOf<Page, View>()
-    private var pingBadge: ImageView? = null
+    private var drawer: DrawerLayout? = null
+    private var termColumn: View? = null
+    private var pageHost: View? = null
+    private var pageContent: FrameLayout? = null
+    private var pageTitle: TextView? = null
+    private var sessionBox: LinearLayout? = null
     private var pingText: TextView? = null
-    private var lastPing = "…"
-    @Volatile private var pingOn = false
-    private var pingThread: Thread? = null
-    private val windows = mutableListOf<TermWindow>()
-    private var canvas: TermCanvas? = null
-    private var emptyHint: TextView? = null
-    private var termPage: LinearLayout? = null
     private var ctrlBtn: Button? = null
     private var altBtn: Button? = null
+    @Volatile private var pingOn = false
+    private var pingThread: Thread? = null
+    private var inMain = false
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun col(hex: String) = Color.parseColor(hex)
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (prefs.getBoolean("keepscreen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        installer = Installer(this)
         Themes.apply(this)
-        askPermissions()
-        start()
+        window.statusBarColor = Themes.current(this).bg
+        window.navigationBarColor = Themes.current(this).bg
+        if (packageName != Termux.PACKAGE) {
+            setContentView(TextView(this).apply {
+                text = "Paket app harus ${Termux.PACKAGE}, sekarang $packageName.\nBuild ulang dengan applicationId yang benar."
+                setTextColor(Color.WHITE); setPadding(dp(24), dp(80), dp(24), dp(24))
+            })
+            return
+        }
+        askStoragePermission()
+        handleIntent(intent)
+        if (Termux.isInstalled()) showMain() else showInstaller(false)
         Thread {
-            installer.cleanupLegacy()
             try { Updater.check()?.let { info -> ui.post { offerUpdate(info) } } } catch (_: Exception) {}
         }.start()
     }
 
-    private fun askPermissions() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    // ---------- Perintah dari shell (termux-setup-storage) ----------
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
 
-        val sp = getSharedPreferences("vs", MODE_PRIVATE)
-        if (sp.getBoolean("askedStorage", false)) return
-        if (Build.VERSION.SDK_INT >= 30) {
-            if (!Environment.isExternalStorageManager()) {
-                sp.edit().putBoolean("askedStorage", true).apply()
-                storagePromptShown = true
-                Toast.makeText(this, "Aktifkan 'Izinkan akses semua file' supaya bisa buka file lokal", Toast.LENGTH_LONG).show()
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-                } catch (_: Exception) {}
-            }
+    private fun handleIntent(i: Intent?) {
+        val it = i ?: return
+        if (!it.getBooleanExtra("setup_storage", false)) return
+        it.removeExtra("setup_storage")
+        if (Build.VERSION.SDK_INT < 23 ||
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            Termux.setupStorage()
+            files?.reloadIfShown()
         } else {
-            sp.edit().putBoolean("askedStorage", true).apply()
             storagePromptShown = true
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
         }
     }
 
+    // ---------- Izin ----------
+    private fun askStoragePermission() {
+        if (Build.VERSION.SDK_INT < 23) { Termux.setupStorage(); return }
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            Termux.setupStorage(); return
+        }
+        if (prefs.getBoolean("askedStorage", false)) return
+        prefs.edit().putBoolean("askedStorage", true).apply()
+        storagePromptShown = true
+        requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        if (code == 2 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            Termux.setupStorage()
+            files?.reloadIfShown()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        if (storagePromptShown) { storagePromptShown = false; return }   // tunggu layar izin file selesai dulu
-        if (pingBadge != null) startPing()
-        if (prefs.getBoolean("askedBattery", false)) return
+        files?.reloadIfShown()
+        if (storagePromptShown) { storagePromptShown = false; return }
+        if (inMain) startPing()
+        if (!inMain || prefs.getBoolean("askedBattery", false)) return
         prefs.edit().putBoolean("askedBattery", true).apply()
         if (!getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) openBatterySettings()
     }
@@ -126,172 +152,318 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- Alur utama ----------
-    private fun start() {
-        if (installer.rootfsReady()) showMain() else showPicker()
-    }
-
-    private fun toolBtn(label: String, bg: String, onClick: () -> Unit) = TextView(this).apply {
-        text = label; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        minWidth = dp(34)
-        setPadding(dp(7), dp(8), dp(7), dp(8))
-        background = Ui.rounded(this@MainActivity, bg, 10)
-        setOnClickListener { onClick() }
-    }
-
-    private fun showMain() {
+    // ---------- Pasang sistem Termux ----------
+    private fun leaveMain() {
         stopPing()
-        startForegroundService(Intent(this, ProotService::class.java))
+        inMain = false
+        host = null; files = null; ports = null
+        drawer = null; termColumn = null; pageHost = null; pageContent = null; pageTitle = null
+        sessionBox = null; pingText = null; ctrlBtn = null; altBtn = null
+        TermStore.onMods = null
+    }
 
-        screens.clear(); windows.clear()
-        val cv = TermCanvas(this)
-        canvas = cv
-        for (e in TermStore.entries.toList()) addWindow(makeScreen(e))
-        if (screens.isEmpty()) addWindow(makeScreen(TermStore.add()))
-        activeTerm = screens.lastOrNull()
-        files = FileManagerScreen(this, installer.rootfs) { path ->
-            val cmd = "cd '" + path.replace("'", "'\\''") + "'"
-            if (activeTerm == null) {
-                addTerminal()
-                ui.postDelayed({ activeTerm?.run(cmd) }, 1200)   // tunggu shell siap
-            } else {
-                activeTerm?.run(cmd)
-                showPage(Page.TERM)
-            }
-        }
-        ports = PortScreen(this)
-        TermStore.onMods = { runOnUiThread { repaintMods() } }
-        termPage = LinearLayout(this).apply {
+    private fun showInstaller(wipe: Boolean) {
+        leaveMain()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val tv = TextView(this).apply { textSize = 15f; text = "Menyiapkan..."; setTextColor(col(Ui.TEXT)) }
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(FrameLayout(this@MainActivity).apply {
-                addView(cv, FrameLayout.LayoutParams(-1, -1))
-                addView(buildZoomBar(cv), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-                    setMargins(0, 0, dp(8), dp(8))
-                })
-                val hint = TextView(this@MainActivity).apply {
-                    text = "Tidak ada terminal.\nTekan ＋ di atas untuk membuka yang baru."
-                    textSize = 14f; gravity = Gravity.CENTER
-                    setTextColor(Color.parseColor(Ui.MUTED))
-                    visibility = View.GONE
-                }
-                emptyHint = hint
-                addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(buildKeysBar())
-        }
-
-        // toolbar mengambang di tengah atas (ala sshx)
-        val addBtn = iconBtn(R.drawable.ic_add) { addTerminal() }
-        val filesBtn = iconBtn(R.drawable.ic_folder) { showPage(if (page == Page.FILES) Page.TERM else Page.FILES) }
-        val portsBtn = iconBtn(R.drawable.ic_port) { showPage(if (page == Page.PORTS) Page.TERM else Page.PORTS) }
-        val setBtn = iconBtn(R.drawable.ic_gear) { showPage(if (page == Page.SETTINGS) Page.TERM else Page.SETTINGS) }
-        pageBtns = mapOf(Page.FILES to filesBtn, Page.PORTS to portsBtn, Page.SETTINGS to setBtn)
-        val msView = TextView(this).apply {
-            textSize = 12f; visibility = View.GONE; text = lastPing
-            setTextColor(Color.parseColor(Ui.TEXT))
-            setPadding(dp(2), 0, dp(4), 0)
-        }
-        pingText = msView
-        val wifi = iconBtn(R.drawable.ic_wifi) {
-            msView.visibility = if (msView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        pingBadge = wifi
-
-        fun divider() = View(this).apply { setBackgroundColor(Color.parseColor("#3f3f46")) }
-        val dividerParams = { LinearLayout.LayoutParams(dp(1), dp(20)).apply { setMargins(dp(6), 0, dp(6), 0) } }
-
-        val pill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(8), dp(6))
-            background = Ui.rounded(this@MainActivity, Ui.PANEL, 12).apply { setStroke(dp(1), Color.parseColor("#2a2a2f")) }
-            elevation = dp(12).toFloat()
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_logo)
-                setOnClickListener { showPage(Page.TERM) }
-            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            setBackgroundColor(col(Ui.BG))
+            setPadding(dp(24), dp(96), dp(24), dp(24))
+            addView(TextView(this@MainActivity).apply { text = "ManzShell"; textSize = 26f; setTextColor(Color.WHITE) })
             addView(TextView(this@MainActivity).apply {
-                text = "ManzShell"; textSize = 15f; setTextColor(Color.WHITE)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(dp(8), 0, dp(2), 0)
-                setOnClickListener { showPage(Page.TERM) }
+                text = "Memasang sistem Termux (sekali saja, butuh internet)."
+                setTextColor(col(Ui.MUTED)); setPadding(0, dp(6), 0, dp(24))
             })
-            addView(divider(), dividerParams())
-            for (b in listOf(addBtn, filesBtn, portsBtn, setBtn)) addView(b, LinearLayout.LayoutParams(dp(34), dp(34)))
-            addView(divider(), dividerParams())
-            addView(wifi, LinearLayout.LayoutParams(dp(34), dp(34)))
-            addView(msView)
-        }
+            addView(tv); addView(pb)
+        })
+        Thread {
+            try {
+                if (wipe) { ui.post { tv.text = "Menghapus sistem lama..." }; Bootstrap.removePrefix() }
+                val info = Bootstrap.fetchInfo()
+                ui.post { tv.text = "Mengunduh sistem Termux (${info.sizeMb} MB)..." }
+                Bootstrap.install(this, info) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
+                ui.post { keepScreenPerPref(); showMain() }
+            } catch (e: Throwable) {
+                ui.post { keepScreenPerPref(); showInstallError(e) }
+            }
+        }.start()
+    }
 
-        val c = FrameLayout(this)
-        content = c
-
-        setContentView(FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor(Ui.BG))
-            fitsSystemWindows = true
-            addView(c, FrameLayout.LayoutParams(-1, -1))
-            addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(28)
+    private fun showInstallError(e: Throwable) {
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(col(Ui.BG))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(24), dp(80), dp(24), dp(24))
+                addView(TextView(this@MainActivity).apply { text = "Gagal memasang sistem"; textSize = 22f; setTextColor(Color.WHITE) })
+                addView(TextView(this@MainActivity).apply {
+                    text = e.toString() + "\n\nUnduhan yang sudah masuk disimpan dan akan dilanjutkan."
+                    setTextColor(col(Ui.MUTED)); setPadding(0, dp(10), 0, dp(20))
+                })
+                addView(Button(this@MainActivity).apply { text = "Coba lagi"; setOnClickListener { showInstaller(false) } })
             })
         })
+    }
+
+    private fun keepScreenPerPref() {
+        if (prefs.getBoolean("keepscreen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    // ---------- Layar utama ----------
+    private fun showMain() {
+        leaveMain()
+        inMain = true
+        startForegroundService(Intent(this, TermService::class.java))
+        Termux.setupStorage()
+        Termux.installShims()
+
+        val h = TermHost(this) { runOnUiThread { refreshSessions() } }
+        host = h
+        val termView = h.build()
+        TermStore.onMods = { runOnUiThread { repaintMods() } }
+        files = FileManagerScreen(this) { path ->
+            h.run("cd '" + path.replace("'", "'\\''") + "'")
+            showPage(Page.TERM)
+        }
+        ports = PortScreen(this)
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(termView, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(buildKeysBar())
+        }
+        termColumn = column
+
+        // halaman File / Port / Setelan (muncul di atas terminal)
+        val title = TextView(this).apply {
+            textSize = 16f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        pageTitle = title
+        val content = FrameLayout(this)
+        pageContent = content
+        val pageView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(col(Ui.BG))
+            visibility = View.GONE
+            isClickable = true
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(col(Ui.PANEL))
+                addView(TextView(this@MainActivity).apply {
+                    text = "‹"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    setPadding(dp(16), 0, dp(12), dp(3))
+                    setOnClickListener { onBackPressed() }
+                })
+                addView(title)
+            }, LinearLayout.LayoutParams(-1, dp(48)))
+            addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        pageHost = pageView
+
+        // ping di pojok kanan atas: angkanya saja
+        val ping = TextView(this).apply {
+            textSize = 11f; text = "…ms"; setTextColor(col(Ui.MUTED)); alpha = 0.85f
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            setShadowLayer(3f, 0f, 0f, Color.BLACK)
+        }
+        pingText = ping
+
+        val contentFrame = FrameLayout(this).apply {
+            addView(column, FrameLayout.LayoutParams(-1, -1))
+            addView(pageView, FrameLayout.LayoutParams(-1, -1))
+            addView(ping, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(2), dp(6), 0) })
+        }
+
+        val dl = DrawerLayout(this)
+        drawer = dl
+        dl.setScrimColor(0x99000000.toInt())
+        dl.addView(contentFrame, DrawerLayout.LayoutParams(-1, -1))
+        dl.addView(buildDrawerPanel(), DrawerLayout.LayoutParams(dp(280), -1, Gravity.START))
+        dl.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+            override fun onDrawerOpened(v: View) {
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(window.decorView.windowToken, 0)
+                refreshSessions()
+            }
+            override fun onDrawerClosed(v: View) { if (page == Page.TERM) host?.onShown() }
+        })
+        enlargeEdge(dl)
+
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Themes.current(this@MainActivity).bg)
+            fitsSystemWindows = true
+            addView(dl, FrameLayout.LayoutParams(-1, -1))
+        })
+        refreshSessions()
         showPage(Page.TERM)
         startPing()
     }
 
-    // ---------- Jendela terminal ----------
-    private fun addWindow(s: TerminalScreen) {
-        screens.add(s)
-        val cv = canvas ?: return
-        val w = TermWindow(this, s, cv, { focusWindow(it) }, { confirmClose(it.screen) })
-        windows.add(w)
-        cv.addView(w, FrameLayout.LayoutParams(-2, -2))
-        w.applyGeometry()
-    }
-
-    private fun focusWindow(w: TermWindow) {
-        activeTerm = w.screen
-        w.bringToFront()
-        windows.forEach { it.setActive(it === w) }
-        canvas?.active = w
-        canvas?.relayout()
-        updateEmptyHint()
-    }
-
-    private fun centerWindow(s: TerminalScreen) {
-        val cv = canvas ?: return
-        cv.post { windows.firstOrNull { it.screen === s }?.let { cv.centerOn(it) } }
-    }
-
-    private fun iconBtn(icon: Int, onClick: () -> Unit) = ImageView(this).apply {
-        setImageResource(icon)
-        setColorFilter(Color.parseColor(Ui.TEXT))
-        setPadding(dp(6), dp(6), dp(6), dp(6))
-        setOnClickListener { onClick() }
-    }
-
-    private fun buildZoomBar(cv: TermCanvas): View {
-        val percent = toolBtn("${(TermStore.zoom * 100).toInt()}%", Ui.CHIP) { cv.resetView() }
-        val zoomBar = LinearLayout(this)
-        cv.onCameraChanged = {
-            percent.text = "${(TermStore.zoom * 100).toInt()}%"
-            zoomBar.visibility = if (cv.keyboardOpen) View.GONE else View.VISIBLE
+    /** Perlebar area geser dari tepi kiri supaya gampang ditarik (dan tidak bentrok dengan gestur Back). */
+    private fun enlargeEdge(dl: DrawerLayout) {
+        try {
+            val f = DrawerLayout::class.java.getDeclaredField("mLeftDragger")
+            f.isAccessible = true
+            val dragger = f.get(dl) as ViewDragHelper
+            val e = ViewDragHelper::class.java.getDeclaredField("mEdgeSize")
+            e.isAccessible = true
+            e.setInt(dragger, (resources.displayMetrics.widthPixels * 0.18f).toInt())
+        } catch (_: Throwable) {}
+        if (Build.VERSION.SDK_INT >= 29) {
+            dl.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+                val h = b - t
+                val half = dp(100)
+                v.systemGestureExclusionRects = listOf(Rect(0, maxOf(0, h / 2 - half), dp(30), minOf(h, h / 2 + half)))
+            }
         }
-        return zoomBar.apply {
+    }
+
+    // ---------- Menu samping ----------
+    private fun menuRow(label: String, onClick: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 15f; setTextColor(col(Ui.TEXT))
+        setPadding(dp(20), dp(14), dp(20), dp(14))
+        setOnClickListener { drawer?.closeDrawer(Gravity.START); onClick() }
+    }
+
+    private fun sectionLabel(t: String) = TextView(this).apply {
+        text = t; textSize = 12f; setTextColor(col(Ui.ACCENT))
+        setPadding(dp(20), dp(16), dp(20), dp(6))
+    }
+
+    private fun buildDrawerPanel(): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            alpha = 0.85f
-            val gap = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(2), 0, dp(2), 0) } }
-            addView(toolBtn("−", Ui.CHIP) { zoomCanvas(0.8f) }, gap())
-            addView(percent, gap())
-            addView(toolBtn("+", Ui.CHIP) { zoomCanvas(1.25f) }, gap())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(22), dp(18), dp(10))
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_logo) }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(TextView(this@MainActivity).apply {
+                text = "ManzShell"; textSize = 18f; setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(10), 0, 0, 0)
+            })
+        })
+        box.addView(sectionLabel("SESI"))
+        val sessions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        sessionBox = sessions
+        box.addView(sessions, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), 0) })
+        box.addView(Ui.chip(this, "＋  Sesi baru") {
+            host?.newSession()
+            showPage(Page.TERM)
+            drawer?.closeDrawer(Gravity.START)
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(10), dp(16), dp(6)) })
+
+        box.addView(sectionLabel("MENU"))
+        box.addView(menuRow("📁   File manager") { showPage(Page.FILES) })
+        box.addView(menuRow("🔌   Port & proses") { showPage(Page.PORTS) })
+        box.addView(menuRow("⚙   Setelan") { showPage(Page.SETTINGS) })
+        box.addView(menuRow("⏻   Keluar") { confirmQuit() })
+
+        return ScrollView(this).apply {
+            setBackgroundColor(col(Ui.PANEL))
+            isClickable = true
+            addView(box)
         }
     }
 
-    private fun zoomCanvas(factor: Float) {
-        if (page != Page.TERM) showPage(Page.TERM)
-        val cv = canvas ?: return
-        cv.zoomBy(factor, cv.width / 2f, cv.height / 2f)
+    private fun refreshSessions() {
+        val b = sessionBox ?: return
+        b.removeAllViews()
+        val cur = host?.current
+        for (e in TermStore.entries.toList()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                if (e === cur) background = Ui.rounded(this@MainActivity, Ui.CHIP, 10)
+                setOnClickListener {
+                    host?.open(e)
+                    showPage(Page.TERM)
+                    drawer?.closeDrawer(Gravity.START)
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = (if (e === cur) "●  " else "○  ") + e.name
+                textSize = 15f; gravity = Gravity.CENTER_VERTICAL
+                setTextColor(col(if (e === cur) Ui.TEXT else Ui.MUTED))
+                setPadding(dp(12), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, dp(46), 1f))
+            row.addView(TextView(this).apply {
+                text = "✕"; textSize = 15f; gravity = Gravity.CENTER; setTextColor(col(Ui.MUTED))
+                setOnClickListener { confirmClose(e) }
+            }, LinearLayout.LayoutParams(dp(46), dp(46)))
+            b.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
     }
 
+    private fun confirmClose(e: TermStore.Entry) {
+        AlertDialog.Builder(this).setTitle("Tutup ${e.name}?")
+            .setMessage("Proses yang sedang jalan di sesi ini akan berhenti.")
+            .setPositiveButton("Tutup") { _, _ -> host?.close(e); refreshSessions() }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    // ---------- Halaman ----------
+    private fun showPage(p: Page) {
+        page = p
+        val tc = termColumn ?: return
+        val ph = pageHost ?: return
+        if (p == Page.TERM) {
+            ph.visibility = View.GONE
+            tc.visibility = View.VISIBLE
+            host?.onShown()
+            return
+        }
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        tc.visibility = View.INVISIBLE
+        ph.visibility = View.VISIBLE
+        pageTitle?.text = when (p) { Page.FILES -> "File manager"; Page.PORTS -> "Port & proses"; else -> "Setelan" }
+        val c = pageContent ?: return
+        c.removeAllViews()
+        val v: View = when (p) {
+            Page.FILES -> files!!.view()
+            Page.PORTS -> ports!!.view()
+            else -> makeSettings()
+        }
+        (v.parent as? ViewGroup)?.removeView(v)
+        c.addView(v, FrameLayout.LayoutParams(-1, -1))
+        when (p) { Page.FILES -> files!!.refresh(); Page.PORTS -> ports!!.onShown(); else -> {} }
+    }
+
+    private fun makeSettings(): View = SettingsScreen(
+        this,
+        onFont = { sp -> prefs.edit().putInt("termFont", sp).apply(); host?.refreshFont() },
+        onRestartTerminal = { host?.restartCurrent(); showPage(Page.TERM) },
+        onWakelock = { startForegroundService(Intent(this, TermService::class.java)) },
+        onBattery = { openBatterySettings() },
+        onReinstall = { confirmReinstall() },
+        onUpdate = {
+            Toast.makeText(this, "Mengecek update...", Toast.LENGTH_SHORT).show()
+            Thread {
+                try {
+                    val info = Updater.check()
+                    ui.post {
+                        if (info != null) offerUpdate(info)
+                        else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Exception) {
+                    ui.post { Toast.makeText(this, "Gagal cek update: ${e.message}", Toast.LENGTH_LONG).show() }
+                }
+            }.start()
+        },
+        onQuit = { confirmQuit() },
+        onTheme = { name ->
+            prefs.edit().putString("theme", name).apply()
+            Themes.apply(this)
+            host?.applyTheme()
+            window.statusBarColor = Themes.current(this).bg
+            window.navigationBarColor = Themes.current(this).bg
+            showPage(Page.SETTINGS)
+        }
+    ).build()
+
+    // ---------- Tombol bawah ----------
     private fun repaintMods() {
         ctrlBtn?.background = Ui.rounded(this, if (TermStore.ctrl) Ui.ACCENT else Ui.CHIP, 8)
         altBtn?.background = Ui.rounded(this, if (TermStore.alt) Ui.ACCENT else Ui.CHIP, 8)
@@ -320,13 +492,13 @@ class MainActivity : Activity() {
 
         val top = line()
         val bottom = line()
-        top.addView(Ui.chip(this, "ESC") { activeTerm?.send("\u001b") }, cell())
-        top.addView(Ui.chip(this, "TAB") { activeTerm?.send("\t") }, cell())
+        top.addView(Ui.chip(this, "ESC") { host?.send("\u001b") }, cell())
+        top.addView(Ui.chip(this, "TAB") { host?.send("\t") }, cell())
         val ctrl = Ui.chip(this, "CTRL") { TermStore.ctrl = !TermStore.ctrl; repaintMods() }
         val alt = Ui.chip(this, "ALT") { TermStore.alt = !TermStore.alt; repaintMods() }
         ctrlBtn = ctrl; altBtn = alt
         top.addView(ctrl, cell()); top.addView(alt, cell())
-        for (c in listOf("-", "/", "|", "~", ":", "_")) bottom.addView(Ui.chip(this, c) { activeTerm?.send(c) }, fixed())
+        for (c in listOf("-", "/", "|", "~", ":", "_")) bottom.addView(Ui.chip(this, c) { host?.send(c) }, fixed())
 
         val others = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -336,16 +508,15 @@ class MainActivity : Activity() {
             })
         }
 
-        // panah ditumpuk: atas di tengah atas; kiri, bawah, kanan di bawahnya
         val arrowsTop = line().apply {
             addView(View(this@MainActivity), fixed())
-            addView(repeatKey("↑") { activeTerm?.arrow('A') }, fixed())
+            addView(repeatKey("↑") { host?.arrow('A') }, fixed())
             addView(View(this@MainActivity), fixed())
         }
         val arrowsBottom = line().apply {
-            addView(repeatKey("←") { activeTerm?.arrow('D') }, fixed())
-            addView(repeatKey("↓") { activeTerm?.arrow('B') }, fixed())
-            addView(repeatKey("→") { activeTerm?.arrow('C') }, fixed())
+            addView(repeatKey("←") { host?.arrow('D') }, fixed())
+            addView(repeatKey("↓") { host?.arrow('B') }, fixed())
+            addView(repeatKey("→") { host?.arrow('C') }, fixed())
         }
         val arrows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -354,121 +525,27 @@ class MainActivity : Activity() {
 
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor(Ui.PANEL))
+            setBackgroundColor(col(Ui.PANEL))
             setPadding(dp(4), dp(3), dp(4), dp(3))
             addView(others, LinearLayout.LayoutParams(0, -2, 1f))
             addView(arrows)
         }
     }
 
-    private fun makeScreen(e: TermStore.Entry): TerminalScreen {
-        val s = TerminalScreen(this, e) { done -> onTerminalExit(done) }
-        s.build()
-        return s
-    }
-
-    private fun addTerminal() {
-        val s = makeScreen(TermStore.add())
-        addWindow(s)
-        activeTerm = s
-        showPage(Page.TERM)
-        centerWindow(s)
-    }
-
-    private fun onTerminalExit(s: TerminalScreen) {
-        windows.firstOrNull { it.screen === s }?.let { canvas?.removeView(it); windows.remove(it) }
-        TermStore.remove(s.entry)
-        screens.remove(s)
-        if (activeTerm === s || activeTerm == null) activeTerm = screens.lastOrNull()
-        if (screens.isEmpty()) {
-            canvas?.active = null
-            canvas?.let { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
-        }
-        if (content != null) showPage(page)
-    }
-
-    private fun confirmClose(s: TerminalScreen) {
-        AlertDialog.Builder(this).setTitle("Tutup ${s.title}?")
-            .setMessage("Proses yang sedang jalan di terminal ini akan berhenti.")
-            .setPositiveButton("Tutup") { _, _ -> onTerminalExit(s) }
-            .setNegativeButton("Batal", null).show()
-    }
-
-    private fun showPage(p: Page) {
-        page = p
-        val c = content ?: return
-        if (p != Page.TERM) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(c.windowToken, 0)
-        c.removeAllViews()
-        c.setPadding(0, if (p == Page.TERM) 0 else dp(84), 0, 0)
-        val term = activeTerm ?: screens.lastOrNull()?.also { activeTerm = it }
-        val v: View = when (p) {
-            Page.TERM -> termPage!!
-            Page.FILES -> files!!.view()
-            Page.PORTS -> ports!!.view()
-            Page.SETTINGS -> makeSettings()
-        }
-        c.addView(v, FrameLayout.LayoutParams(-1, -1))
-        when (p) {
-            Page.TERM -> { windows.firstOrNull { it.screen === term }?.let { focusWindow(it) }; term?.onShown() }
-            Page.FILES -> files!!.refresh()
-            Page.PORTS -> ports!!.onShown()
-            else -> {}
-        }
-        pageBtns.forEach { (pg, btn) -> btn.background = if (pg == p) Ui.rounded(this, Ui.ACCENT, 8) else null }
-        updateEmptyHint()
-    }
-
-    private fun updateEmptyHint() {
-        emptyHint?.visibility = if (screens.isEmpty()) View.VISIBLE else View.GONE
-    }
-
-    private fun makeSettings(): View = SettingsScreen(
-        this, installer,
-        onFont = { sp -> prefs.edit().putInt("termFont", sp).apply(); screens.forEach { it.refreshFont() } },
-        onRestartTerminal = { activeTerm?.restart(); showPage(Page.TERM) },
-        onWakelock = { startForegroundService(Intent(this, ProotService::class.java)) },
-        onBattery = { openBatterySettings() },
-        onChangeDistro = { showPicker() },
-        onUpdate = {
-            Toast.makeText(this, "Mengecek update...", Toast.LENGTH_SHORT).show()
-            Thread {
-                try {
-                    val info = Updater.check()
-                    ui.post {
-                        if (info != null) offerUpdate(info)
-                        else Toast.makeText(this, "Sudah versi terbaru (b${BuildConfig.VERSION_CODE})", Toast.LENGTH_SHORT).show()
-                    }
-                } catch (e: Exception) {
-                    ui.post { Toast.makeText(this, "Gagal cek update: ${e.message}", Toast.LENGTH_LONG).show() }
-                }
-            }.start()
-        },
-        onQuit = { confirmQuit() },
-        onTheme = { name ->
-            prefs.edit().putString("theme", name).apply()
-            Themes.apply(this)
-            windows.forEach { it.applyTheme() }
-            showPage(Page.SETTINGS)
-        }
-    ).build()
-
-    private fun leaveMain() {
-        stopPing()
-        pingBadge = null; pingText = null; content = null
-        screens.clear(); windows.clear(); activeTerm = null; files = null; ports = null
-        canvas = null; emptyHint = null; termPage = null; ctrlBtn = null; altBtn = null
-        TermStore.onMods = null
-    }
-
-    // ---------- Ping ke router ----------
+    // ---------- Ping ----------
     private fun startPing() {
-        if (pingOn) return
+        if (pingOn || pingText == null) return
         pingOn = true
         pingThread = Thread {
             while (pingOn) {
                 val gw = NetInfo.gateway(this)
                 val ms = NetInfo.ping(gw ?: "1.1.1.1")
-                ui.post { updateBadge(ms, gw == null) }
+                ui.post {
+                    pingText?.let {
+                        it.text = if (ms == null) "timeout" else "${ms}ms"
+                        it.setTextColor(col(if (ms == null) Ui.RED else Ui.MUTED))
+                    }
+                }
                 try { Thread.sleep(3000) } catch (_: InterruptedException) { break }
             }
         }.also { it.isDaemon = true; it.start() }
@@ -480,118 +557,21 @@ class MainActivity : Activity() {
         pingThread = null
     }
 
-    private fun updateBadge(ms: Int?, internetFallback: Boolean) {
-        val b = pingBadge ?: return
-        val color = when {
-            ms == null -> Ui.RED
-            ms < 50 -> Ui.GREEN
-            ms < 150 -> Ui.YELLOW
-            else -> Ui.RED
-        }
-        b.setColorFilter(Color.parseColor(color))
-        lastPing = if (ms == null) "timeout" else "$ms ms"
-        pingText?.let { it.text = lastPing; it.setTextColor(Color.parseColor(color)) }
-    }
-
-
-
-    // ---------- Pilih & pasang distro ----------
-    private fun pickerColumn() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(24), dp(56), dp(24), dp(24))
-    }
-
-    private fun showPicker() {
-        leaveMain()
-        setContentView(pickerColumn().apply {
-            addView(TextView(this@MainActivity).apply { text = "Memuat daftar distro..."; textSize = 16f })
-        })
-        Thread {
-            try { val m = fetchManifest(); ui.post { renderPicker(m) } }
-            catch (e: Throwable) { ui.post { renderPickerError(e) } }
-        }.start()
-    }
-
-    private fun renderPickerError(e: Throwable) {
-        val col = pickerColumn()
-        col.addView(TextView(this).apply { text = "Gagal memuat daftar distro"; textSize = 20f })
-        col.addView(TextView(this).apply { text = e.toString(); setPadding(0, dp(8), 0, dp(8)) })
-        col.addView(TextView(this).apply {
-            text = "Pastikan internet aktif dan workflow \"Build Assets\" di GitHub sudah dijalankan."
-            setPadding(0, 0, 0, dp(16))
-        })
-        col.addView(Button(this).apply { text = "Coba lagi"; setOnClickListener { showPicker() } })
-        if (installer.rootfsReady()) col.addView(Button(this).apply { text = "Kembali"; setOnClickListener { start() } })
-        setContentView(ScrollView(this).apply { addView(col) })
-    }
-
-    private fun renderPicker(m: AssetManifest) {
-        val col = pickerColumn()
-        col.addView(TextView(this).apply { text = "Pilih distro"; textSize = 24f })
-        col.addView(TextView(this).apply {
-            text = "Linux lengkap dengan apt. Diunduh sekali, setelah itu bisa dipakai offline."
-            setPadding(0, dp(8), 0, dp(16))
-        })
-        m.distros.forEach { d ->
-            col.addView(Button(this).apply {
-                text = "${d.label}  (${d.sizeMb} MB)"
-                setOnClickListener { confirmInstall(m, d) }
-            })
-        }
-        if (installer.rootfsReady()) col.addView(Button(this).apply { text = "Kembali"; setOnClickListener { start() } })
-        setContentView(ScrollView(this).apply { addView(col) })
-    }
-
-    private fun confirmInstall(m: AssetManifest, d: Distro) {
-        val old = if (installer.rootfsReady()) "\n\nDistro lama dan isinya (/root, paket yang terpasang) akan dihapus. Folder workspace tidak ikut terhapus." else ""
-        AlertDialog.Builder(this).setTitle("Pasang ${d.label}?")
-            .setMessage("Unduh sekitar ${d.sizeMb} MB." + old)
-            .setPositiveButton("Pasang") { _, _ -> doInstall(m, d) }
+    // ---------- Pasang ulang / Keluar ----------
+    private fun confirmReinstall() {
+        AlertDialog.Builder(this).setTitle("Pasang ulang sistem?")
+            .setMessage("Folder sistem (usr) dihapus lalu diunduh ulang. Paket yang kamu pasang dengan pkg ikut hilang. Home dan file-filemu tidak dihapus.")
+            .setPositiveButton("Pasang ulang") { _, _ ->
+                TermStore.killAll()
+                stopService(Intent(this, TermService::class.java))
+                showInstaller(true)
+            }
             .setNegativeButton("Batal", null).show()
     }
 
-    private fun showProgress(): Pair<TextView, ProgressBar> {
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val tv = TextView(this).apply { textSize = 16f; text = "Menyiapkan..." }
-        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(96), dp(24), dp(24))
-            addView(tv); addView(pb)
-        })
-        return tv to pb
-    }
-
-    private fun doInstall(m: AssetManifest, d: Distro) {
-        stopService(Intent(this, ProotService::class.java))
-        TermStore.killAll()
-        leaveMain()
-        val (tv, pb) = showProgress()
-        Thread {
-            try {
-                installer.install(d) { msg, pct -> ui.post { tv.text = msg; pb.progress = pct } }
-                ui.post { keepScreenPerPref(); start() }
-            } catch (e: Throwable) {
-                ui.post {
-                    keepScreenPerPref()
-                    AlertDialog.Builder(this).setTitle("Gagal")
-                        .setMessage("$e\n\nUnduhan yang sudah masuk disimpan, pilih distro lagi untuk melanjutkan.")
-                        .setPositiveButton("OK", null).show()
-                    showPicker()
-                }
-            }
-        }.start()
-    }
-
-    private fun keepScreenPerPref() {
-        if (prefs.getBoolean("keepscreen", false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-
-    // ---------- Keluar ----------
     private fun confirmQuit() {
         AlertDialog.Builder(this).setTitle("Keluar dari ManzShell?")
-            .setMessage("Semua terminal dan proses di dalamnya (termasuk sesi SSH) akan dimatikan, lalu app ditutup sepenuhnya.")
+            .setMessage("Semua sesi dan proses di dalamnya (termasuk SSH) akan dimatikan, lalu app ditutup sepenuhnya.")
             .setPositiveButton("Keluar") { _, _ -> quitApp() }
             .setNegativeButton("Batal", null).show()
     }
@@ -599,7 +579,7 @@ class MainActivity : Activity() {
     private fun quitApp() {
         stopPing()
         TermStore.killAll()
-        startService(Intent(this, ProotService::class.java).setAction(ProotService.ACTION_QUIT))
+        startService(Intent(this, TermService::class.java).setAction(TermService.ACTION_QUIT))
         finishAndRemoveTask()
     }
 
@@ -607,7 +587,7 @@ class MainActivity : Activity() {
     private fun offerUpdate(info: Updater.Info) {
         AlertDialog.Builder(this)
             .setTitle("Update ${info.tag} tersedia")
-            .setMessage("Versi sekarang: b${BuildConfig.VERSION_CODE}. Ukuran besar, sebaiknya pakai WiFi atau sinyal bagus.")
+            .setMessage("Versi sekarang: b${BuildConfig.VERSION_CODE}.")
             .setPositiveButton("Download & install") { _, _ -> downloadUpdate(info) }
             .setNegativeButton("Nanti", null)
             .show()
@@ -632,9 +612,12 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (content != null) {
+        val dl = drawer
+        if (dl != null && dl.isDrawerOpen(Gravity.START)) { dl.closeDrawer(Gravity.START); return }
+        if (inMain && page != Page.TERM) {
             if (page == Page.FILES && files?.goUp() == true) return
-            if (page != Page.TERM) { showPage(Page.TERM); return }
+            showPage(Page.TERM)
+            return
         }
         moveTaskToBack(true)
     }

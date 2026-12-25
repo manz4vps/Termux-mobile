@@ -11,9 +11,9 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.vsmobile.app"
+        applicationId = "com.termux"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 28
         versionCode = vCode
         versionName = "b$vCode"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -58,8 +58,8 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("org.apache.commons:commons-compress:1.26.2")
-    implementation("org.tukaani:xz:1.9")
+    implementation("androidx.drawerlayout:drawerlayout:1.2.0")
+    implementation("androidx.customview:customview:1.1.0")
     implementation("com.github.termux.termux-app:terminal-view:v0.118.0")
     implementation("com.github.termux.termux-app:terminal-emulator:v0.118.0")
 }

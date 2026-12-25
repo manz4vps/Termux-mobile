@@ -6,15 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 
 /** Menjaga proses terminal tetap hidup di background (notifikasi + wake lock + Wi-Fi lock). */
-class ProotService : Service() {
+class TermService : Service() {
     companion object {
         const val ACTION_QUIT = "com.vsmobile.QUIT"
     }
@@ -31,7 +29,7 @@ class ProotService : Service() {
         nm.createNotificationChannel(NotificationChannel("run", "Terminal", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val quit = PendingIntent.getService(
-            this, 1, Intent(this, ProotService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE
+            this, 1, Intent(this, TermService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE
         )
         val n = Notification.Builder(this, "run")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
@@ -45,8 +43,7 @@ class ProotService : Service() {
             )
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(1, n)
+        startForeground(1, n)
         applyLocks()
         return START_NOT_STICKY
     }
@@ -57,13 +54,13 @@ class ProotService : Service() {
         if (!want) { releaseLocks(); return }
         if (wl == null) {
             wl = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vsmobile:run")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "manzshell:run")
                 .apply { setReferenceCounted(false); acquire() }
         }
         if (wifi == null) {
             try {
                 wifi = applicationContext.getSystemService(WifiManager::class.java)
-                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "vsmobile:wifi")
+                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "manzshell:wifi")
                     .apply { setReferenceCounted(false); acquire() }
             } catch (_: Exception) {}
         }
@@ -80,7 +77,7 @@ class ProotService : Service() {
     private fun quitProcess() {
         TermStore.killAll()
         releaseLocks()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopForeground(true)
         stopSelf()
         Thread {
             try { Thread.sleep(400) } catch (_: InterruptedException) {}

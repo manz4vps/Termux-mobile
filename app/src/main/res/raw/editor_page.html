@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="cm/codemirror.min.css">
+<link rel="stylesheet" href="cm/ayu-mirage.min.css">
+<link rel="stylesheet" href="cm/foldgutter.min.css">
+<link rel="stylesheet" href="cm/simplescrollbars.min.css">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0f172a;color:#cbd5e1;font-family:Roboto,system-ui,-apple-system,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100%;padding:10px}
+.title{font-weight:900;color:#fff;font-size:20px;margin:2px 2px 10px;letter-spacing:.3px;flex:none}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:8px;gap:8px;margin-bottom:10px;flex:none}
+.btn{display:flex;align-items:center;justify-content:center;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:12px 4px;color:#fff;font-weight:900;font-size:12px;white-space:nowrap;box-shadow:0 4px 15px rgba(0,0,0,.2);font-family:inherit}
+.btn svg{width:18px;height:18px;margin-right:6px;flex:none}
+.btn:active{transform:scale(.95);background:#334155}
+#saveBtn{background:rgba(30,58,138,.55);border-color:rgba(30,64,175,.7);color:rgba(147,197,253,.8)}
+#saveBtn.dirty{background:#2563eb;border-color:#3b82f6;color:#fff;box-shadow:0 4px 15px rgba(59,130,246,.25)}
+.card{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid rgba(51,65,85,.6);border-radius:12px;overflow:hidden;background:#1e293b;box-shadow:0 10px 15px rgba(0,0,0,.25)}
+.crumbwrap{display:flex;align-items:center;padding:11px 16px;border-bottom:1px solid rgba(51,65,85,.5);flex:none}
+.crumbwrap svg{width:18px;height:18px;color:#60a5fa;flex:none;margin-right:12px}
+.sep{width:1px;height:18px;background:#475569;margin-right:12px;flex:none}
+#crumb{font-family:monospace;font-size:12px;white-space:nowrap;overflow-x:auto;color:#94a3b8;min-width:0;flex:1;-webkit-overflow-scrolling:touch}
+#crumb::-webkit-scrollbar{display:none}
+#crumb b{color:#fff}
+#crumb i{font-style:normal;color:#475569;margin:0 4px}
+#wrap{flex:1;min-height:0;position:relative;background:#111827;overflow:hidden}
+#fileContent{position:absolute;top:0;left:0;right:0;bottom:0}
+.status{display:flex;align-items:center;justify-content:space-between;padding:3px 10px;background:#13151a;border-top:1px solid #2a2d35;flex:none;-webkit-user-select:none;user-select:none}
+.langbtn{display:flex;align-items:center;color:#abb2bf;font-size:12px;font-weight:500;padding:5px 8px;border-radius:6px;background:none;border:0;font-family:inherit}
+.langbtn:active{background:rgba(255,255,255,.1)}
+.langbtn svg{width:12px;height:12px;color:#60a5fa;margin-right:6px;flex:none}
+.langbtn svg.ch{color:#abb2bf;opacity:.5;width:10px;height:10px;margin:0 0 0 6px}
+#pos{color:#6b7280;font-size:11px;font-family:monospace}
+
+/* CodeMirror: font, gutter, warna sama seperti panel */
+.CodeMirror{font-family:'JetBrains Mono','Fira Code',Consolas,monospace!important;font-size:12px!important;line-height:1.375rem!important;height:100%!important}
+.CodeMirror-linenumber{padding:1px 12px 0 12px!important;color:#6b7280!important}
+.CodeMirror-gutters{border-right:1px solid #2d3244!important}
+.CodeMirror-foldmarker{color:#cbccc6!important;text-shadow:none!important;margin-left:.25rem!important;margin-right:.25rem!important}
+.CodeMirror,.CodeMirror-scroll,.CodeMirror-sizer,.CodeMirror-gutters{background-color:#1B1B1B!important}
+.CodeMirror-selected{background-color:rgba(59,130,246,.35)!important}
+.CodeMirror-line::selection,.CodeMirror-line>span::selection,.CodeMirror-line>span>span::selection{background-color:rgba(59,130,246,.35)!important}
+.CodeMirror,.CodeMirror *{-webkit-user-select:text!important;user-select:text!important}
+.cm-search-match{background-color:rgba(234,179,8,.35)!important;color:#fff!important}
+.cm-search-active{background-color:rgba(234,179,8,.9)!important;color:#000!important;font-weight:900!important}
+#fallback{position:absolute;top:0;left:0;width:100%;height:100%;background:#1B1B1B;color:#abb2bf;border:0;outline:0;padding:10px;font:12px/1.375rem monospace;resize:none;white-space:pre;overflow:auto;tab-size:4}
+
+/* kotak cari */
+#search{display:none;position:absolute;top:8px;right:8px;left:8px;z-index:50;background:rgba(30,41,59,.95);border:1px solid #475569;padding:8px;border-radius:8px;box-shadow:0 20px 25px rgba(0,0,0,.5);align-items:center}
+#search.on{display:flex}
+#sInput{flex:1;min-width:0;background:rgba(15,23,42,.8);color:#fff;padding:9px 10px;border-radius:6px;border:1px solid #475569;outline:0;font:14px monospace;margin-right:6px}
+#sInput:focus{border-color:#3b82f6}
+.sbtn{background:#334155;border:0;border-radius:6px;color:#fff;padding:9px;margin-left:4px;display:flex}
+.sbtn:active{background:#2563eb}
+.sbtn svg{width:16px;height:16px}
+.sbtn.x{background:none;color:#94a3b8}
+
+/* toolbar mengambang (bisa digeser) */
+#float{position:fixed;top:132px;right:10px;z-index:120;background:#111827;border:1px solid #334155;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.8);padding:5px;width:max-content;max-width:calc(100% - 20px)}
+#grip{height:12px;display:flex;align-items:center;justify-content:center;touch-action:none}
+#grip span{display:block;width:32px;height:4px;border-radius:2px;background:#475569}
+#float .row{display:flex;align-items:center}
+.fb{width:38px;height:38px;display:flex;align-items:center;justify-content:center;color:#cbd5e1;border-radius:8px;background:none;border:0}
+.fb:active{background:rgba(59,130,246,.25);color:#fff;transform:scale(.95)}
+.fb svg{width:19px;height:19px}
+.fsep{width:1px;height:22px;background:#334155;margin:0 2px}
+
+/* modal / bottom sheet */
+.ov{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:300;background:rgba(0,0,0,.7)}
+.ov.on{display:flex}
+#langModal{align-items:flex-end;justify-content:center}
+.sheet{background:#1e293b;width:100%;max-width:460px;border:1px solid rgba(51,65,85,.8);border-bottom:0;border-radius:16px 16px 0 0;box-shadow:0 25px 50px rgba(0,0,0,.6);display:flex;flex-direction:column;max-height:72vh}
+.sheet h3{margin:0;padding:14px 16px;font-size:15px;color:#fff;border-bottom:1px solid #334155;flex:none}
+#langList{overflow-y:auto;-webkit-overflow-scrolling:touch}
+.li{display:flex;align-items:center;justify-content:space-between;width:100%;padding:13px 20px;font-size:14px;color:#abb2bf;background:none;border:0;text-align:left;font-family:inherit}
+.li:active{background:rgba(51,65,85,.9)}
+.li.act{color:#60a5fa;font-weight:700}
+#cfModal{align-items:center;justify-content:center;padding:16px}
+.dlg{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:20px;width:100%;max-width:380px;box-shadow:0 25px 50px rgba(0,0,0,.6)}
+.dlg h3{margin:0 0 8px;color:#fff;font-size:17px}
+.dlg p{margin:0 0 16px;color:#cbd5e1;font-size:14px;line-height:1.45}
+.dlg p small{color:#f87171}
+.dbtns{display:flex;justify-content:flex-end;flex-wrap:wrap}
+.dbtn{border:1px solid #475569;background:#334155;color:#fff;font-weight:700;font-size:13px;padding:10px 14px;border-radius:10px;margin-left:8px;margin-top:6px;font-family:inherit}
+.dbtn.pri{background:#2563eb;border-color:#3b82f6}
+.dbtn.dng{background:#b91c1c;border-color:#ef4444}
+#toast{position:fixed;top:12px;left:50%;transform:translateX(-50%) translateY(-80px);z-index:500;background:#1e293b;border:1px solid #334155;color:#fff;font-size:13px;font-weight:600;padding:10px 16px;border-radius:12px;box-shadow:0 10px 25px rgba(0,0,0,.6);transition:transform .25s;max-width:90%;text-align:center}
+#toast.on{transform:translateX(-50%) translateY(0)}
+#toast.err{border-color:#ef4444;color:#fecaca}
+#toast.ok{border-color:#22c55e}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="title">Editor Text</div>
+  <div class="grid">
+    <button class="btn" onclick="requestClose()"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>Kembali</button>
+    <button class="btn" onclick="toggleSearch()"><svg fill="none" stroke="#cbd5e1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>Cari</button>
+    <button class="btn" onclick="act('clear')"><svg fill="none" stroke="#cbd5e1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>Kosongkan</button>
+    <button class="btn" id="saveBtn" disabled onclick="saveFile()"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 3h12l4 4v14H3V3h2zm2 0v6h10V3M7 21v-8h10v8"/></svg>Simpan</button>
+  </div>
+  <div class="card">
+    <div class="crumbwrap">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+      <div class="sep"></div>
+      <div id="crumb"></div>
+    </div>
+    <div id="wrap">
+      <div id="search">
+        <input id="sInput" type="text" placeholder="Cari teks..." autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="sbtn" onclick="searchGo(true)"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg></button>
+        <button class="sbtn" onclick="searchGo(false)"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg></button>
+        <button class="sbtn x" onclick="toggleSearch()"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div id="fileContent"></div>
+    </div>
+    <div class="status">
+      <button class="langbtn" onclick="openLang()">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+        <span id="langLabel">Plain Text</span>
+        <svg class="ch" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      <span id="pos">Ln 1, Col 1</span>
+    </div>
+  </div>
+</div>
+
+<div id="float">
+  <div id="grip"><span></span></div>
+  <div class="row">
+    <button class="fb" onclick="act('selectAll')"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4h6M4 4v6M20 4h-6m6 0v6M4 20h6m-6 0v-6m16 6h-6m6 0v-6M8 8h8v8H8z"/></svg></button>
+    <div class="fsep"></div>
+    <button class="fb" onclick="act('copy')"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M16 8V5a2 2 0 00-2-2H5a2 2 0 00-2 2v9a2 2 0 002 2h3"/></svg></button>
+    <button class="fb" onclick="act('cut')"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"/></svg></button>
+    <button class="fb" onclick="act('paste')"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg></button>
+    <div class="fsep"></div>
+    <button class="fb" onclick="act('undo')"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a5 5 0 010 10H9M3 10l4-4M3 10l4 4"/></svg></button>
+    <button class="fb" onclick="act('redo')"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M21 10H11a5 5 0 000 10h4M21 10l-4-4M21 10l-4 4"/></svg></button>
+  </div>
+</div>
+
+<div id="langModal" class="ov" onclick="if(event.target===this)closeLang()">
+  <div class="sheet"><h3>Bahasa / Mode</h3><div id="langList"></div></div>
+</div>
+<div id="cfModal" class="ov">
+  <div class="dlg"><h3 id="cfTitle"></h3><p id="cfMsg"></p><div class="dbtns" id="cfBtns"></div></div>
+</div>
+<div id="toast"></div>
+
+<script src="cm/codemirror.min.js"></script>
+<script src="cm/mode-meta.min.js"></script>
+<script src="cm/addon-simple.min.js"></script>
+<script src="cm/addon-overlay.min.js"></script>
+<script src="cm/mode-xml.min.js"></script>
+<script src="cm/mode-javascript.min.js"></script>
+<script src="cm/mode-css.min.js"></script>
+<script src="cm/mode-htmlmixed.min.js"></script>
+<script src="cm/mode-clike.min.js"></script>
+<script src="cm/mode-yaml.min.js"></script>
+<script src="cm/mode-properties.min.js"></script>
+<script src="cm/mode-toml.min.js"></script>
+<script src="cm/mode-python.min.js"></script>
+<script src="cm/mode-shell.min.js"></script>
+<script src="cm/mode-markdown.min.js"></script>
+<script src="cm/mode-nginx.min.js"></script>
+<script src="cm/mode-go.min.js"></script>
+<script src="cm/mode-ruby.min.js"></script>
+<script src="cm/mode-rust.min.js"></script>
+<script src="cm/mode-php.min.js"></script>
+<script src="cm/mode-dockerfile.min.js"></script>
+<script src="cm/mode-diff.min.js"></script>
+<script src="cm/mode-sql.min.js"></script>
+<script src="cm/mode-lua.min.js"></script>
+<script src="cm/mode-http.min.js"></script>
+<script src="cm/addon-searchcursor.min.js"></script>
+<script src="cm/addon-matchbrackets.min.js"></script>
+<script src="cm/addon-closebrackets.min.js"></script>
+<script src="cm/addon-active-line.min.js"></script>
+<script src="cm/addon-foldcode.min.js"></script>
+<script src="cm/addon-foldgutter.min.js"></script>
+<script src="cm/addon-brace-fold.min.js"></script>
+<script src="cm/addon-indent-fold.min.js"></script>
+<script src="cm/addon-xml-fold.min.js"></script>
+<script src="cm/addon-simplescrollbars.min.js"></script>
+<script>
+var hasCM = (typeof CodeMirror !== 'undefined');
+var ed = null, saved = '', curLabel = 'Plain Text', info = null, lastQ = '', sCursor = null, marks = [], activeMark = null, fb = null;
+
+var LANGUAGES = [
+ {label:'Plain Text',mode:null},{label:'C',mode:'text/x-csrc'},{label:'C++',mode:'text/x-c++src'},{label:'C#',mode:'text/x-csharp'},
+ {label:'CSS',mode:'css'},{label:'Diff',mode:'text/x-diff'},{label:'Dockerfile',mode:'text/x-dockerfile'},{label:'Golang',mode:'text/x-go'},
+ {label:'HTML',mode:'text/html'},{label:'HTTP',mode:'message/http'},{label:'Java',mode:'text/x-java'},{label:'JavaScript',mode:'javascript'},
+ {label:'JSON',mode:'application/json'},{label:'Kotlin',mode:'text/x-kotlin'},{label:'Lua',mode:'text/x-lua'},{label:'Markdown',mode:'text/x-markdown'},
+ {label:'MySQL',mode:'text/x-mysql'},{label:'Nginx',mode:'text/x-nginx-conf'},{label:'PHP',mode:'application/x-httpd-php'},
+ {label:'PostgreSQL',mode:'text/x-pgsql'},{label:'Properties',mode:'text/x-properties'},{label:'Python',mode:'python'},{label:'Ruby',mode:'text/x-ruby'},
+ {label:'Rust',mode:'text/x-rustsrc'},{label:'SCSS',mode:'text/x-scss'},{label:'Shell',mode:'text/x-sh'},{label:'SQL',mode:'text/x-sql'},
+ {label:'TOML',mode:'text/x-toml'},{label:'TypeScript',mode:'text/typescript'},{label:'XML',mode:'application/xml'},{label:'YAML',mode:'text/x-yaml'}
+];
+
+function detectLanguage(name) {
+  var base = (name || '').split('/').pop().toLowerCase();
+  var ext = base.indexOf('.') >= 0 ? base.split('.').pop() : '';
+  if (base === 'dockerfile') return ['text/x-dockerfile', 'Dockerfile'];
+  var m = {
+    js:['javascript','JavaScript'],mjs:['javascript','JavaScript'],cjs:['javascript','JavaScript'],jsx:['javascript','JavaScript'],
+    ts:['text/typescript','TypeScript'],tsx:['text/typescript','TypeScript'],
+    json:['application/json','JSON'],html:['text/html','HTML'],htm:['text/html','HTML'],
+    css:['css','CSS'],scss:['text/x-scss','SCSS'],yml:['text/x-yaml','YAML'],yaml:['text/x-yaml','YAML'],
+    toml:['text/x-toml','TOML'],properties:['text/x-properties','Properties'],ini:['text/x-properties','Properties'],
+    conf:['text/x-nginx-conf','Nginx'],nginx:['text/x-nginx-conf','Nginx'],xml:['application/xml','XML'],svg:['application/xml','XML'],
+    py:['python','Python'],pyw:['python','Python'],
+    sh:['text/x-sh','Shell'],bash:['text/x-sh','Shell'],zsh:['text/x-sh','Shell'],bashrc:['text/x-sh','Shell'],profile:['text/x-sh','Shell'],zshrc:['text/x-sh','Shell'],env:['text/x-sh','Shell'],
+    java:['text/x-java','Java'],kt:['text/x-kotlin','Kotlin'],kts:['text/x-kotlin','Kotlin'],
+    c:['text/x-csrc','C'],h:['text/x-csrc','C'],cpp:['text/x-c++src','C++'],cc:['text/x-c++src','C++'],hpp:['text/x-c++src','C++'],
+    cs:['text/x-csharp','C#'],go:['text/x-go','Golang'],rb:['text/x-ruby','Ruby'],rs:['text/x-rustsrc','Rust'],
+    php:['application/x-httpd-php','PHP'],lua:['text/x-lua','Lua'],sql:['text/x-sql','SQL'],
+    md:['text/x-markdown','Markdown'],markdown:['text/x-markdown','Markdown'],diff:['text/x-diff','Diff'],patch:['text/x-diff','Diff']
+  };
+  return m[ext] || [null, 'Plain Text'];
+}
+
+function $(id) { return document.getElementById(id); }
+var toastTimer = null;
+function toast(msg, type) {
+  var t = $('toast'); t.textContent = msg; t.className = 'on ' + (type === 'error' ? 'err' : 'ok');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = ''; }, 2200);
+}
+
+/* ---------- editor ---------- */
+function makeFallback(host) {
+  var ta = document.createElement('textarea');
+  ta.id = 'fallback'; ta.spellcheck = false; ta.setAttribute('autocapitalize', 'off'); ta.setAttribute('autocorrect', 'off');
+  host.appendChild(ta);
+  var ch = [], cur = [];
+  ta.addEventListener('input', function () { for (var i = 0; i < ch.length; i++) ch[i](); });
+  ta.addEventListener('keyup', function () { for (var i = 0; i < cur.length; i++) cur[i](); });
+  ta.addEventListener('click', function () { for (var i = 0; i < cur.length; i++) cur[i](); });
+  return {
+    getValue: function () { return ta.value; },
+    setValue: function (v) { ta.value = v; for (var i = 0; i < ch.length; i++) ch[i](); },
+    getSelection: function () { return ta.value.substring(ta.selectionStart, ta.selectionEnd); },
+    replaceSelection: function (s) { ta.setRangeText(s, ta.selectionStart, ta.selectionEnd, 'end'); for (var i = 0; i < ch.length; i++) ch[i](); },
+    execCommand: function (c) { if (c === 'selectAll') ta.select(); },
+    undo: function () { ta.focus(); document.execCommand('undo'); },
+    redo: function () { ta.focus(); document.execCommand('redo'); },
+    focus: function () { ta.focus(); },
+    clearHistory: function () {},
+    setOption: function () {},
+    on: function (ev, fn) { if (ev === 'change') ch.push(fn); else if (ev === 'cursorActivity') cur.push(fn); },
+    getCursor: function () {
+      var before = ta.value.substring(0, ta.selectionStart).split('\n');
+      return { line: before.length - 1, ch: before[before.length - 1].length };
+    }
+  };
+}
+
+function initEditor() {
+  var host = $('fileContent');
+  if (hasCM) {
+    var sb = (CodeMirror.scrollbarModel && CodeMirror.scrollbarModel.overlay) ? 'overlay' : 'native';
+    ed = CodeMirror(host, {
+      value: '', theme: 'ayu-mirage', mode: null, indentUnit: 4, smartIndent: true, tabSize: 4, indentWithTabs: false,
+      lineWrapping: true, lineNumbers: true, foldGutter: true, fixedGutter: true, scrollbarStyle: sb, styleActiveLine: true,
+      showCursorWhenSelecting: false, autofocus: false, spellcheck: false, autocorrect: false, autocapitalize: false,
+      inputStyle: 'contenteditable', autoCloseBrackets: true, matchBrackets: true,
+      gutters: ['CodeMirror-linenumbers', 'CodeMirror-foldgutter']
+    });
+  } else {
+    ed = makeFallback(host);
+  }
+  ed.on('change', syncSave);
+  ed.on('cursorActivity', syncPos);
+}
+
+function syncSave() {
+  var b = $('saveBtn'); if (!b || !ed) return;
+  var dirty = ed.getValue() !== saved;
+  b.disabled = !dirty;
+  b.className = dirty ? 'btn dirty' : 'btn';
+  if (!dirty) b.id = 'saveBtn';
+}
+function syncPos() {
+  var c = ed.getCursor();
+  $('pos').textContent = 'Ln ' + (c.line + 1) + ', Col ' + (c.ch + 1);
+}
+function isDirty() { return ed && ed.getValue() !== saved; }
+
+function setLang(mode, label) {
+  curLabel = label || 'Plain Text';
+  $('langLabel').textContent = curLabel;
+  if (ed) ed.setOption('mode', mode || null);
+}
+
+function renderCrumb(path) {
+  var parts = path.split('/').filter(function (x) { return x.length; });
+  var h = '<i>/</i>';
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    h += (i === parts.length - 1) ? '<b>' + p + '</b>' : p + '<i>/</i>';
+  }
+  var c = $('crumb'); c.innerHTML = h;
+  setTimeout(function () { c.scrollLeft = c.scrollWidth; }, 0);
+}
+
+function openFile() {
+  info = JSON.parse(Native.payload());
+  renderCrumb(info.display || info.name);
+  var d = detectLanguage(info.name);
+  ed.setValue(info.content);
+  if (ed.clearHistory) ed.clearHistory();
+  saved = ed.getValue();
+  setLang(d[0], d[1]);
+  syncSave(); syncPos();
+  if (!hasCM) toast('CodeMirror tidak ada di APK, memakai editor sederhana', 'error');
+}
+
+/* ---------- simpan / tutup ---------- */
+function saveFile() {
+  if (!isDirty()) return;
+  var text = ed.getValue();
+  var r = Native.save(text);
+  if (r === 'ok') { saved = text; syncSave(); toast('File Tersimpan!'); }
+  else toast('Gagal menyimpan: ' + r, 'error');
+}
+
+function dialog(title, msg, buttons) {
+  $('cfTitle').textContent = title; $('cfMsg').innerHTML = msg;
+  var box = $('cfBtns'); box.innerHTML = '';
+  buttons.forEach(function (b) {
+    var el = document.createElement('button'); el.className = 'dbtn ' + (b.cls || ''); el.textContent = b.text;
+    el.onclick = function () { $('cfModal').className = 'ov'; if (b.fn) b.fn(); };
+    box.appendChild(el);
+  });
+  $('cfModal').className = 'ov on';
+}
+
+function requestClose() {
+  if ($('cfModal').className.indexOf('on') >= 0) { $('cfModal').className = 'ov'; return; }
+  if ($('langModal').className.indexOf('on') >= 0) { closeLang(); return; }
+  if (isDirty()) {
+    dialog('Simpan perubahan?', 'Ada perubahan yang belum disimpan.', [
+      {text: 'Batal'},
+      {text: 'Buang', cls: 'dng', fn: function () { Native.close(); }},
+      {text: 'Simpan', cls: 'pri', fn: function () { saveFile(); Native.close(); }}
+    ]);
+  } else Native.close();
+}
+
+/* ---------- aksi teks ---------- */
+function act(a) {
+  if (!ed) return;
+  if (a === 'selectAll') { ed.execCommand('selectAll'); ed.focus(); }
+  else if (a === 'undo') { ed.undo(); ed.focus(); }
+  else if (a === 'redo') { ed.redo(); ed.focus(); }
+  else if (a === 'copy') {
+    var t = ed.getSelection();
+    if (!t) { toast('Pilih teks dulu!', 'error'); return; }
+    Native.copy(t); toast('Teks disalin!');
+  } else if (a === 'cut') {
+    var c = ed.getSelection();
+    if (!c) { toast('Pilih teks dulu!', 'error'); return; }
+    Native.copy(c); ed.replaceSelection(''); toast('Teks dipotong!');
+  } else if (a === 'paste') {
+    var p = Native.paste();
+    if (!p) { toast('Clipboard kosong', 'error'); return; }
+    ed.replaceSelection(p); ed.focus(); toast('Teks ditempel!');
+  } else if (a === 'clear') {
+    dialog('Kosongkan File', 'Yakin mau menghapus <b>SEMUA</b> isi file ini?<br><br><small>(Teks akan kosong. Jangan tekan Simpan kalau ini tidak disengaja.)</small>', [
+      {text: 'Batal'},
+      {text: 'Kosongkan', cls: 'dng', fn: function () { ed.setValue(''); toast('Isi file dikosongkan!'); }}
+    ]);
+  }
+}
+
+/* ---------- cari ---------- */
+function clearMarks() {
+  for (var i = 0; i < marks.length; i++) marks[i].clear();
+  marks = [];
+  if (activeMark) activeMark.clear();
+  activeMark = null;
+}
+function toggleSearch() {
+  if (!hasCM) { toast('Pencarian butuh CodeMirror', 'error'); return; }
+  var s = $('search');
+  if (s.className.indexOf('on') < 0) { s.className = 'on'; $('sInput').focus(); }
+  else { s.className = ''; clearMarks(); $('sInput').value = ''; lastQ = ''; ed.focus(); }
+}
+function highlightAll(q) {
+  clearMarks(); if (!q) return;
+  var c = ed.getSearchCursor(q, CodeMirror.Pos(0, 0), true);
+  var n = 0;
+  while (c.findNext() && n < 5000) { marks.push(ed.markText(c.from(), c.to(), {className: 'cm-search-match'})); n++; }
+}
+function searchGo(reverse, typing) {
+  if (!hasCM) return;
+  var q = $('sInput').value;
+  if (q !== lastQ) { lastQ = q; highlightAll(q); sCursor = ed.getSearchCursor(q, CodeMirror.Pos(0, 0), true); }
+  if (!q) { clearMarks(); return; }
+  if (!sCursor) return;
+  var found = reverse ? sCursor.findPrevious() : sCursor.findNext();
+  if (!found) {
+    sCursor = ed.getSearchCursor(q, reverse ? CodeMirror.Pos(ed.lastLine(), 99999) : CodeMirror.Pos(0, 0), true);
+    found = reverse ? sCursor.findPrevious() : sCursor.findNext();
+  }
+  if (found) {
+    if (activeMark) activeMark.clear();
+    activeMark = ed.markText(sCursor.from(), sCursor.to(), {className: 'cm-search-active'});
+    if (!typing) ed.setSelection(sCursor.from(), sCursor.to());
+    ed.scrollIntoView({from: sCursor.from(), to: sCursor.to()}, 150);
+  } else if (!typing) toast('Teks tidak ditemukan', 'error');
+}
+
+/* ---------- pilih bahasa ---------- */
+function openLang() {
+  var h = '';
+  LANGUAGES.forEach(function (l, i) {
+    var on = l.label === curLabel;
+    h += '<button class="li' + (on ? ' act' : '') + '" onclick="pickLang(' + i + ')"><span>' + l.label + '</span>' + (on ? '<span>&#10003;</span>' : '') + '</button>';
+  });
+  $('langList').innerHTML = h;
+  $('langModal').className = 'ov on';
+}
+function closeLang() { $('langModal').className = 'ov'; }
+function pickLang(i) { setLang(LANGUAGES[i].mode, LANGUAGES[i].label); closeLang(); }
+
+/* ---------- toolbar mengambang bisa digeser ---------- */
+(function () {
+  var f = $('float'), g = $('grip'), sx = 0, sy = 0, ox = 0, oy = 0, drag = false;
+  g.addEventListener('touchstart', function (e) {
+    var t = e.touches[0], r = f.getBoundingClientRect();
+    drag = true; sx = t.clientX; sy = t.clientY; ox = r.left; oy = r.top;
+    f.style.right = 'auto'; f.style.left = ox + 'px'; f.style.top = oy + 'px';
+  }, {passive: true});
+  window.addEventListener('touchmove', function (e) {
+    if (!drag) return;
+    var t = e.touches[0];
+    var nx = Math.max(0, Math.min(window.innerWidth - f.offsetWidth, ox + t.clientX - sx));
+    var ny = Math.max(0, Math.min(window.innerHeight - f.offsetHeight, oy + t.clientY - sy));
+    f.style.left = nx + 'px'; f.style.top = ny + 'px';
+  }, {passive: true});
+  window.addEventListener('touchend', function () { drag = false; }, {passive: true});
+})();
+
+document.addEventListener('DOMContentLoaded', function () {
+  initEditor();
+  $('sInput').addEventListener('input', function () { searchGo(false, true); });
+  $('sInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); searchGo(false); } });
+  openFile();
+});
+</script>
+</body>
+</html>

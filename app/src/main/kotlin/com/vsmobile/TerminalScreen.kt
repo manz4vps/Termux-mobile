@@ -4,15 +4,10 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
 import android.widget.Toast
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
@@ -23,9 +18,8 @@ import com.termux.view.TerminalViewClient
 object TermStore {
     class Entry(val id: Int) {
         @Volatile var session: TerminalSession? = null
-        // posisi/ukuran jendela (px); w == 0 berarti belum ditentukan
-        var x = 0; var y = 0; var w = 0; var h = 0
-        var max = false
+        @Volatile var started = 0L
+        val name get() = "Sesi $id"
     }
 
     // modifier dari bar tombol bawah (dipakai terminal yang sedang aktif)
@@ -36,60 +30,42 @@ object TermStore {
     val entries = mutableListOf<Entry>()
     private var next = 1
 
-    // pandangan kanvas
-    var camX = 0f
-    var camY = 0f
-    var zoom = 1f
-
     fun add(): Entry { val e = Entry(next++); entries.add(e); return e }
 
     fun remove(e: Entry) {
-        e.session?.finishIfRunning()
+        val s = e.session
         e.session = null
+        s?.finishIfRunning()
         entries.remove(e)
         if (entries.isEmpty()) next = 1
     }
 
     fun killAll() {
-        entries.forEach { it.session?.finishIfRunning(); it.session = null }
+        entries.forEach { val s = it.session; it.session = null; s?.finishIfRunning() }
         entries.clear()
         next = 1
-        camX = 0f; camY = 0f; zoom = 1f
     }
 }
 
-/** Satu tab terminal: bash di dalam rootfs lewat proot. */
-class TerminalScreen(
+/** Satu tampilan terminal (seperti Termux) yang bisa berpindah antar sesi/tab. */
+class TermHost(
     private val act: Activity,
-    val entry: TermStore.Entry,
-    private val onExit: (TerminalScreen) -> Unit
+    private val onListChanged: () -> Unit
 ) {
     private val prefs = act.getSharedPreferences("vs", Context.MODE_PRIVATE)
     private val density = act.resources.displayMetrics.density
-    private fun dp(v: Int) = (v * density).toInt()
-
     private lateinit var tv: TerminalView
-    lateinit var root: View
-        private set
-    private var lastStart = 0L
     private var fontSp = prefs.getInt("termFont", 13)
 
-    val title get() = "Terminal ${entry.id}"
+    var current: TermStore.Entry? = null
+        private set
 
-    // ---------- Session ----------
-    private val sessionClient = object : TerminalSessionClient {
-        override fun onTextChanged(changedSession: TerminalSession) { tv.onScreenUpdated() }
+    // ---------- Sesi ----------
+    private fun clientFor(entry: TermStore.Entry) = object : TerminalSessionClient {
+        override fun onTextChanged(changedSession: TerminalSession) { if (entry === current) tv.onScreenUpdated() }
         override fun onTitleChanged(changedSession: TerminalSession) {}
         override fun onSessionFinished(finishedSession: TerminalSession) {
-            act.runOnUiThread {
-                if (entry.session !== finishedSession) return@runOnUiThread
-                entry.session = null
-                if (System.currentTimeMillis() - lastStart < 3000) {
-                    Toast.makeText(act, "Shell langsung berhenti. Cek distro di Setelan, lalu tutup dan buat terminal baru.", Toast.LENGTH_LONG).show()
-                } else {
-                    onExit(this@TerminalScreen)
-                }
-            }
+            act.runOnUiThread { finished(entry, finishedSession) }
         }
         override fun onCopyTextToClipboard(s: TerminalSession, text: String?) {
             act.getSystemService(ClipboardManager::class.java)
@@ -101,7 +77,7 @@ class TerminalScreen(
             if (!t.isNullOrEmpty()) entry.session?.emulator?.paste(t)
         }
         override fun onBell(s: TerminalSession) {}
-        override fun onColorsChanged(s: TerminalSession) { tv.onScreenUpdated() }
+        override fun onColorsChanged(s: TerminalSession) { if (entry === current) tv.onScreenUpdated() }
         override fun onTerminalCursorStateChange(state: Boolean) {}
         override fun getTerminalCursorStyle(): Int? = null
         override fun logError(tag: String?, message: String?) {}
@@ -113,39 +89,77 @@ class TerminalScreen(
         override fun logStackTrace(tag: String?, e: Exception?) {}
     }
 
-    private fun newSession(): TerminalSession {
-        val cmd = Proot.shellCommand(act)
-        val s = TerminalSession(
-            cmd[0], act.filesDir.path, cmd.toTypedArray(),
-            Proot.env(act).toTypedArray(), 4000, sessionClient
-        )
+    private fun finished(entry: TermStore.Entry, s: TerminalSession) {
+        if (entry.session !== s) return
+        entry.session = null
+        val quick = System.currentTimeMillis() - entry.started < 3000
+        val wasCurrent = entry === current
+        TermStore.remove(entry)
+        if (quick) Toast.makeText(
+            act,
+            "Shell langsung berhenti. Coba matikan 'Pakai termux-exec' di Setelan, atau pasang ulang sistem.",
+            Toast.LENGTH_LONG
+        ).show()
+        if (wasCurrent) {
+            val nxt = TermStore.entries.lastOrNull()
+            when {
+                nxt != null -> open(nxt)
+                !quick -> open(TermStore.add())   // keluar dari sesi terakhir -> buka sesi baru
+                else -> current = null
+            }
+        }
+        onListChanged()
+    }
+
+    private fun createSession(entry: TermStore.Entry): TerminalSession {
+        val c = Termux.shell()
+        val s = TerminalSession(c.path, Termux.HOME, c.args, Termux.env(act).toTypedArray(), 4000, clientFor(entry))
         entry.session = s
-        lastStart = System.currentTimeMillis()
+        entry.started = System.currentTimeMillis()
         return s
     }
 
-    private fun attach(s: TerminalSession) {
+    fun open(entry: TermStore.Entry) {
+        current = entry
+        var s = entry.session
+        if (s == null || !s.isRunning) s = createSession(entry)
+        else s.updateTerminalSessionClient(clientFor(entry))
         tv.attachSession(s)
         tv.onScreenUpdated()
+        onListChanged()
     }
 
-    fun restart() {
-        entry.session?.finishIfRunning()
-        entry.session = null
-        attach(newSession())
+    fun newSession(): TermStore.Entry { val e = TermStore.add(); open(e); return e }
+
+    fun close(entry: TermStore.Entry) {
+        val wasCurrent = entry === current
+        TermStore.remove(entry)
+        if (wasCurrent) {
+            val nxt = TermStore.entries.lastOrNull()
+            if (nxt != null) open(nxt) else open(TermStore.add())
+        }
+        onListChanged()
+    }
+
+    fun restartCurrent() {
+        val e = current ?: return
+        val s = e.session
+        e.session = null
+        s?.finishIfRunning()
+        open(e)
     }
 
     // ---------- Input ----------
     fun send(s: String) {
         val b = s.toByteArray()
-        entry.session?.write(b, 0, b.size)
+        current?.session?.write(b, 0, b.size)
     }
 
-    /** Kirim perintah + Enter ke terminal ini. */
+    /** Kirim perintah + Enter ke terminal aktif. */
     fun run(cmd: String) = send(cmd + "\n")
 
     fun arrow(c: Char) {
-        val app = entry.session?.emulator?.isCursorKeysApplicationMode ?: false
+        val app = current?.session?.emulator?.isCursorKeysApplicationMode ?: false
         send(if (app) "\u001bO$c" else "\u001b[$c")
     }
 
@@ -154,10 +168,7 @@ class TerminalScreen(
         act.getSystemService(InputMethodManager::class.java).showSoftInput(tv, 0)
     }
 
-    fun onShown() {
-        refreshFont()
-        tv.post { showKeyboard() }
-    }
+    fun onShown() { tv.post { showKeyboard() } }
 
     fun refreshFont() {
         fontSp = prefs.getInt("termFont", 13)
@@ -201,7 +212,7 @@ class TerminalScreen(
 
     // ---------- UI ----------
     fun applyTheme() {
-        entry.session?.emulator?.mColors?.reset()
+        TermStore.entries.forEach { it.session?.emulator?.mColors?.reset() }
         tv.setBackgroundColor(Themes.current(act).bg)
         tv.onScreenUpdated()
         tv.invalidate()
@@ -214,13 +225,8 @@ class TerminalScreen(
         tv.isFocusableInTouchMode = true
         tv.setBackgroundColor(Themes.current(act).bg)
         tv.setTextSize((fontSp * density).toInt())
-
-        val existing = entry.session
-        val s = if (existing != null && existing.isRunning) {
-            existing.updateTerminalSessionClient(sessionClient); existing
-        } else newSession()
-        attach(s)
-        root = tv
+        val start = TermStore.entries.lastOrNull() ?: TermStore.add()
+        open(start)
         return tv
     }
 }

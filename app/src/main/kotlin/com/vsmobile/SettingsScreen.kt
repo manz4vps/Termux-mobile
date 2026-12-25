@@ -17,12 +17,11 @@ import android.widget.TextView
 
 class SettingsScreen(
     private val act: Activity,
-    private val installer: Installer,
     private val onFont: (Int) -> Unit,
     private val onRestartTerminal: () -> Unit,
     private val onWakelock: () -> Unit,
     private val onBattery: () -> Unit,
-    private val onChangeDistro: () -> Unit,
+    private val onReinstall: () -> Unit,
     private val onUpdate: () -> Unit,
     private val onTheme: (String) -> Unit,
     private val onQuit: () -> Unit
@@ -64,18 +63,11 @@ class SettingsScreen(
         }
     )
 
-    private fun storageOk() = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
-        else act.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun storageOk() = act.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
 
     private fun openStorageSettings() {
-        try {
-            if (Build.VERSION.SDK_INT >= 30)
-                act.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${act.packageName}")))
-            else act.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}")))
-        } catch (_: Exception) {
-            act.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}")))
-        }
+        act.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}")))
     }
 
     fun build(): View {
@@ -123,15 +115,14 @@ class SettingsScreen(
         // --- Penyimpanan ---
         box.addView(section("PENYIMPANAN"))
         box.addView(action(
-            if (storageOk()) "Akses semua file: aktif" else "Akses semua file: belum aktif",
-            if (storageOk()) "Penyimpanan HP ada di /sdcard dan ~/storage. Perintah shell-setup-storage juga tersedia." else "Ketuk untuk mengaktifkan, lalu mulai ulang terminal"
+            if (storageOk()) "Izin penyimpanan: aktif" else "Izin penyimpanan: belum aktif",
+            if (storageOk()) "Penyimpanan HP ada di ~/storage/shared (juga downloads, dcim, dll)." else "Ketuk, buka Izin lalu aktifkan Penyimpanan, kemudian buka sesi baru"
         ) { openStorageSettings() })
-        box.addView(card(texts("Folder project", "/root/workspace di Linux = folder ${Proot.workspace(act).absolutePath} di HP")))
 
-        // --- Distro ---
-        box.addView(section("DISTRO"))
-        box.addView(card(texts("Terpasang: ${installer.installedId() ?: "-"}", "")))
-        box.addView(action("Ganti distro", "Mengunduh distro baru. Distro lama dan isinya (/root, paket) dihapus.", onChangeDistro))
+        // --- Sistem ---
+        box.addView(section("SISTEM"))
+        box.addView(toggle("Pakai termux-exec", "Perantara supaya skrip dengan #!/bin/sh atau #!/usr/bin/env bisa jalan. Matikan kalau shell langsung berhenti. Berlaku di sesi baru.", "ldpreload", true) {})
+        box.addView(action("Pasang ulang sistem", "Menghapus folder sistem (usr) lalu mengunduh ulang. Home dan isinya tetap.", onReinstall))
 
         // --- Tentang ---
         box.addView(section("TENTANG"))

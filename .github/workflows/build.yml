@@ -32,9 +32,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install patchelf
-        run: sudo apt-get update && sudo apt-get install -y patchelf
-
       - name: Keystore (dibuat sekali, disimpan di repo supaya update selalu cocok)
         run: |
           if [ ! -f release.keystore ]; then
@@ -49,8 +46,8 @@ jobs:
             git push
           fi
 
-      - name: Unduh proot
-        run: bash scripts/fetch-proot.sh
+      - name: Unduh CodeMirror (editor teks)
+        run: bash scripts/fetch-editor.sh
 
       - uses: gradle/actions/setup-gradle@v4
         with:

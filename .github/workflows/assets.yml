@@ -1,4 +1,4 @@
-name: Build Assets (rootfs)
+name: Build Assets (Termux bootstrap)
 
 on:
   workflow_dispatch:
@@ -9,22 +9,17 @@ permissions:
 jobs:
   assets:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Kosongkan disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
-          df -h /
-
-      - name: Unduh rootfs
-        run: bash scripts/fetch-rootfs.sh
+      - name: Ambil bootstrap Termux
+        run: bash scripts/fetch-bootstrap.sh
 
       - name: Upload ke release "assets" (dipakai app untuk download)
         run: |
           gh release view assets >/dev/null 2>&1 || \
-            gh release create assets --prerelease --title assets --notes "Rootfs yang diunduh oleh app. Jangan dihapus."
+            gh release create assets --prerelease --title assets --notes "Bootstrap Termux yang diunduh oleh app. Jangan dihapus."
           gh release upload assets dist/* --clobber

@@ -2,6 +2,7 @@ package com.vsmobile
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -26,20 +27,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** File manager: workspace, home, seluruh isi Linux (rootfs), dan penyimpanan HP. */
+/** File manager: home, sistem (usr), dan penyimpanan HP. */
 class FileManagerScreen(
     private val act: Activity,
-    private val rootfs: File,
     private val onOpenInTerminal: (String) -> Unit
 ) {
     private fun dp(v: Int) = Ui.dp(act, v)
 
-    private val workspace = Proot.workspace(act)
     private val sdcard: File = Environment.getExternalStorageDirectory()
-    private val home = File(rootfs, "root")
-    private val roots = listOf(workspace, home, rootfs, sdcard)
+    private val home = File(Termux.HOME)
+    private val prefix = File(Termux.PREFIX)
+    private val roots = listOf(home, prefix, sdcard)
 
-    private var dir: File = workspace
+    private var dir: File = home
     private var clip: File? = null
     private var clipMove = false
     private val items = mutableListOf<File>()
@@ -65,17 +65,8 @@ class FileManagerScreen(
         return String.format(Locale.US, "%.1f %s", v, u[i])
     }
 
-    /** Path dilihat dari dalam Linux (untuk cd di terminal), atau null kalau di luar. */
-    private fun linuxPath(f: File): String? {
-        val p = f.absolutePath
-        fun under(b: File) = p == b.absolutePath || p.startsWith(b.absolutePath + "/")
-        return when {
-            under(workspace) -> "/root/workspace" + p.removePrefix(workspace.absolutePath)
-            under(sdcard) -> "/sdcard" + p.removePrefix(sdcard.absolutePath)
-            under(rootfs) -> p.removePrefix(rootfs.absolutePath).ifEmpty { "/" }
-            else -> null
-        }
-    }
+    /** Di Termux path asli HP dipakai langsung. */
+    private fun linuxPath(f: File): String? = f.absolutePath
 
     // ---------- UI ----------
     private fun row(views: List<View>) = HorizontalScrollView(act).apply {
@@ -99,9 +90,8 @@ class FileManagerScreen(
         pasteBtn = Ui.chip(act, "Tempel") { paste() }.apply { visibility = View.GONE }
 
         val places = row(listOf(
-            Ui.chip(act, "Workspace") { go(workspace) },
             Ui.chip(act, "Home") { go(home) },
-            Ui.chip(act, "Linux /") { go(rootfs) },
+            Ui.chip(act, "Sistem (usr)") { go(prefix) },
             Ui.chip(act, "Penyimpanan HP") { go(sdcard) }
         ))
         val tools = row(listOf(
@@ -187,7 +177,7 @@ class FileManagerScreen(
         if (d) o.add("Buka" to { go(f) })
         val lp = linuxPath(f)
         if (d && lp != null) o.add("Buka di terminal" to { onOpenInTerminal(lp) })
-        if (!d && f.length() <= 512 * 1024) o.add("Edit teks" to { edit(f) })
+        if (!d && f.length() <= EditorActivity.MAX_BYTES) o.add("Edit teks" to { edit(f) })
         o.add("Salin" to { clip = f; clipMove = false; refresh(); toast("Salin: ${f.name}. Buka folder tujuan lalu tekan Tempel.") })
         o.add("Pindahkan" to { clip = f; clipMove = true; refresh(); toast("Pindah: ${f.name}. Buka folder tujuan lalu tekan Tempel.") })
         o.add("Ganti nama" to { rename(f) })
@@ -235,7 +225,7 @@ class FileManagerScreen(
             .setMessage("Ini tidak bisa dibatalkan." + if (isDir(f)) " Semua isi folder ikut terhapus." else "")
             .setPositiveButton("Hapus") { _, _ ->
                 Thread {
-                    val err = try { Extractor.rmrf(f); null } catch (e: Exception) { e.toString() }
+                    val err = try { Bootstrap.rmrf(f); null } catch (e: Exception) { e.toString() }
                     act.runOnUiThread { if (err != null) toast("Gagal: $err"); refresh() }
                 }.start()
             }
@@ -256,20 +246,16 @@ class FileManagerScreen(
     }
 
     private fun edit(f: File) {
-        val text = try { f.readText() } catch (e: Exception) { toast("Tidak bisa dibaca: $e"); return }
-        if (text.contains('\u0000')) { toast("File ini bukan teks"); return }
-        val et = EditText(act).apply {
-            setText(text); typeface = Typeface.MONOSPACE; textSize = 13f
-            gravity = Gravity.TOP or Gravity.START; minLines = 12
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-        }
-        AlertDialog.Builder(act).setTitle(f.name)
-            .setView(ScrollView(act).apply { addView(et) })
-            .setPositiveButton("Simpan") { _, _ ->
-                try { f.writeText(et.text.toString()); refresh(); toast("Tersimpan") }
-                catch (e: Exception) { toast("Gagal menyimpan: $e") }
-            }
-            .setNegativeButton("Batal", null).show()
+        act.startActivity(
+            Intent(act, EditorActivity::class.java)
+                .putExtra("path", f.absolutePath)
+                .putExtra("display", linuxPath(f) ?: f.absolutePath)
+        )
+    }
+
+    /** Dipanggil saat kembali dari editor supaya ukuran/tanggal file ikut diperbarui. */
+    fun reloadIfShown() {
+        try { refresh() } catch (_: Exception) {}
     }
 
     // ---------- Salin / pindah ----------
@@ -301,7 +287,7 @@ class FileManagerScreen(
         Thread {
             val err = try {
                 if (move) {
-                    if (!src.renameTo(dst)) { copyRec(src, dst); Extractor.rmrf(src) }
+                    if (!src.renameTo(dst)) { copyRec(src, dst); Bootstrap.rmrf(src) }
                 } else copyRec(src, dst)
                 null
             } catch (e: Exception) { e.toString() }
