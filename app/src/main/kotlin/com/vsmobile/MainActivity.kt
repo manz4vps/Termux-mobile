@@ -548,11 +548,12 @@ class MainActivity : Activity() {
         val top = line()
         val bottom = line()
         top.addView(Ui.chip(this, "ESC") { host?.send("\u001b") }, cell())
-        top.addView(Ui.chip(this, "TAB") { host?.send("\t") }, cell())
         val ctrl = Ui.chip(this, "CTRL") { TermStore.ctrl = !TermStore.ctrl; repaintMods() }
         val alt = Ui.chip(this, "ALT") { TermStore.alt = !TermStore.alt; repaintMods() }
         ctrlBtn = ctrl; altBtn = alt
-        top.addView(ctrl, cell()); top.addView(alt, cell())
+        top.addView(ctrl, cell())
+        top.addView(Ui.chip(this, "TAB") { host?.send("\t") }, cell())
+        top.addView(alt, cell())
         for (c in listOf("-", "/", "|", "~", ":", "_")) bottom.addView(Ui.chip(this, c) { host?.send(c) }, fixed())
 
         val others = HorizontalScrollView(this).apply {

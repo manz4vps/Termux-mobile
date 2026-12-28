@@ -1,5 +1,7 @@
 package com.vsmobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -133,14 +135,107 @@ object Floating {
         for ((label, code) in listOf("ESC" to "\u001b", "TAB" to "\t", "^C" to "\u0003", "↑" to "\u001b[A", "↓" to "\u001b[B"))
             button(keys, label, 1f) { current?.session?.write(code) }
         button(keys, "⌨", 1f) { keyboard() }
+        val body = FrameLayout(c)
+        button(keys, "Salin", 1.4f) { copyPanel(body) }
+        button(keys, "Tempel", 1.6f) { paste() }
+        button(keys, "◢", 1f) {}
+        resize(keys.getChildAt(keys.childCount - 1), root, lp)
         root.addView(head)
-        root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(view, FrameLayout.LayoutParams(-1, -1))
+        root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(keys)
         tv = view
         title = name
         window = root
         wm(c).addView(root, lp)
         attach(current?.takeIf { it in TermStore.entries } ?: TermStore.entries.lastOrNull() ?: TermStore.add())
+    }
+
+    /** Tarik ◢ untuk mengubah ukuran jendela. */
+    private fun resize(handle: View, root: View, lp: WindowManager.LayoutParams) {
+        var downX = 0f
+        var downY = 0f
+        var w = 0
+        var h = 0
+        handle.setOnTouchListener { v, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; w = lp.width; h = lp.height }
+                MotionEvent.ACTION_MOVE -> if (root.isAttachedToWindow) {
+                    val screen = v.resources.displayMetrics
+                    val minW = Ui.dp(v.context, 260)
+                    val minH = Ui.dp(v.context, 180)
+                    lp.width = (w + (e.rawX - downX).toInt()).coerceIn(minW, maxOf(minW, screen.widthPixels))
+                    lp.height = (h + (e.rawY - downY).toInt()).coerceIn(minH, maxOf(minH, screen.heightPixels * 9 / 10))
+                    wm(root.context).updateViewLayout(root, lp)
+                }
+            }
+            true
+        }
+    }
+
+    /** Pilih baris dengan diketuk, lalu salin (menu seleksi bawaan tidak muncul di jendela mengambang). */
+    private fun copyPanel(body: FrameLayout) {
+        val c = body.context
+        val text = current?.session?.emulator?.screen?.transcriptText ?: return
+        val lines = text.trimEnd().split('\n').takeLast(300)
+        val picked = sortedSetOf<Int>()
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = lines.size
+            override fun getItem(p: Int) = lines[p]
+            override fun getItemId(p: Int) = p.toLong()
+            override fun getView(p: Int, old: View?, parent: ViewGroup?): View {
+                val row = old as? TextView ?: TextView(c).apply {
+                    textSize = 12f; typeface = android.graphics.Typeface.MONOSPACE
+                    setTextColor(Color.parseColor(Ui.TEXT)); setPadding(8, 8, 8, 8)
+                }
+                row.text = lines[p]
+                row.setBackgroundColor(if (p in picked) Color.parseColor("#4c2f91") else 0)
+                return row
+            }
+        }
+        val panel = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(Ui.BG))
+        }
+        val list = ListView(c)
+        list.adapter = adapter
+        list.setOnItemClickListener { _, _, p, _ ->
+            if (!picked.remove(p)) picked.add(p)
+            adapter.notifyDataSetChanged()
+        }
+        list.setSelection(lines.size - 1)
+        val bar = LinearLayout(c)
+        fun action(label: String, onClick: () -> Unit) {
+            bar.addView(TextView(c).apply {
+                this.text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                setOnClickListener { onClick() }
+            }, LinearLayout.LayoutParams(0, Ui.dp(c, 40), 1f))
+        }
+        fun copy(value: String) {
+            c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("terminal", value))
+            Toast.makeText(c, "Disalin", Toast.LENGTH_SHORT).show()
+            body.removeView(panel)
+        }
+        action("Salin pilihan") {
+            if (picked.isEmpty()) Toast.makeText(c, "Ketuk baris dulu", Toast.LENGTH_SHORT).show()
+            else copy(picked.joinToString("\n") { lines[it] })
+        }
+        action("Salin semua") { copy(lines.joinToString("\n")) }
+        action("Batal") { body.removeView(panel) }
+        panel.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        panel.addView(bar)
+        body.addView(panel, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    /** Android hanya mengizinkan baca clipboard saat jendela sedang fokus. */
+    private fun paste() {
+        val view = tv ?: return
+        focusable(true)
+        view.postDelayed({
+            val clip = view.context.getSystemService(ClipboardManager::class.java).primaryClip
+            val value = clip?.getItemAt(0)?.coerceToText(view.context)?.toString()
+            if (!value.isNullOrEmpty()) current?.session?.emulator?.paste(value)
+        }, 250)
     }
 
     private fun keyboard() {
