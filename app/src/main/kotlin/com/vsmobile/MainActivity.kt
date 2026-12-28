@@ -146,7 +146,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (Floating.hide()) host?.sync() // ambil lagi sesi dari jendela mengambang
+        Floating.hide()
+        host?.sync() // ambil lagi sesi dari jendela mengambang
         files?.reloadIfShown()
         if (storagePromptShown) { storagePromptShown = false; return }
         if (inMain) startPing()

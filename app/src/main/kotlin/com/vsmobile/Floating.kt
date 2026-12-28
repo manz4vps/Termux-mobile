@@ -25,6 +25,7 @@ fun TerminalView.blink() {
 /** Bulatan mengambang + jendela terminal di atas aplikasi lain. */
 object Floating {
     private const val PASSIVE = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    private var fontSize = 0
     private var winLp: WindowManager.LayoutParams? = null
     private var bubble: View? = null
     private var window: View? = null
@@ -39,7 +40,7 @@ object Floating {
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
     /** Geser untuk memindahkan, ketuk untuk onTap. */
-    private fun drag(handle: View, root: View, lp: WindowManager.LayoutParams, onTap: () -> Unit) {
+    private fun drag(handle: View, root: View, lp: WindowManager.LayoutParams, onTap: () -> Unit, snap: Boolean = false) {
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -57,7 +58,11 @@ object Floating {
                         wm(root.context).updateViewLayout(root, lp)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) onTap()
+                MotionEvent.ACTION_UP -> if (!moved) onTap() else if (snap && root.isAttachedToWindow) {
+                    val screenW = root.resources.displayMetrics.widthPixels
+                    lp.x = if (lp.x + root.width / 2 < screenW / 2) 0 else screenW - root.width
+                    wm(root.context).updateViewLayout(root, lp)
+                }
             }
             true
         }
@@ -71,7 +76,7 @@ object Floating {
         }
         val size = Ui.dp(c, 56)
         val lp = params(size, size, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE).apply { x = 0; y = Ui.dp(c, 180) }
-        drag(v, v, lp) { openWindow(c) }
+        drag(v, v, lp, { openWindow(c) }, snap = true)
         wm(c).addView(v, lp)
         bubble = v
     }
@@ -124,7 +129,7 @@ object Floating {
         button(head, "⇄", 1f) { nextSession() }
         button(head, "—", 1f) { hide(); showBubble(c) }
         button(head, "✕", 1f) { hide() }
-        drag(name, root, lp) {}
+        drag(name, root, lp, {})
         winLp = lp
         root.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) release(); false }
         val view = TerminalView(c, null)
@@ -132,7 +137,8 @@ object Floating {
         view.isFocusable = true
         view.isFocusableInTouchMode = true
         view.setBackgroundColor(Themes.current(c).bg)
-        view.setTextSize((11 * screen.density).toInt())
+        if (fontSize == 0) fontSize = (11 * screen.density).toInt()
+        view.setTextSize(fontSize)
         val keys = LinearLayout(c)
         for ((label, code) in listOf("ESC" to "\u001b", "TAB" to "\t", "^C" to "\u0003", "↑" to "\u001b[A", "↓" to "\u001b[B"))
             button(keys, label, 1f) { current?.session?.write(code) }
@@ -174,6 +180,23 @@ object Floating {
         }
     }
 
+    /** Fokuskan jendela sebentar, tulis clipboard, lalu kembalikan. */
+    private fun setClip(value: String) {
+        val view = tv ?: return
+        val wasPassive = winLp?.flags == PASSIVE
+        if (wasPassive) focusable(true)
+        view.postDelayed({
+            try {
+                view.context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("terminal", value))
+                Toast.makeText(view.context, "Disalin", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(view.context, "Gagal menyalin: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+            if (wasPassive) focusable(false)
+        }, 250)
+    }
+
     /** Tekan lama: kata terpilih. Geser ujungnya untuk memperluas, lalu Salin. */
     private fun select(press: MotionEvent) {
         val view = tv ?: return
@@ -192,6 +215,7 @@ object Floating {
         var a = at[1] * cols + from
         var b = at[1] * cols + to
 
+        val bar = LinearLayout(c).apply { background = Ui.rounded(c, Ui.CHIP, 10) }
         val mark = object : View(c) {
             private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             private var movingA = false
@@ -213,17 +237,62 @@ object Floating {
                 canvas.drawCircle(view.getPointX(c1).toFloat(), view.getPointY(r1 + 1) + radius, radius, paint)
                 canvas.drawCircle(view.getPointX(c2 + 1).toFloat(), view.getPointY(r2 + 1) + radius, radius, paint)
             }
-            override fun onTouchEvent(e: MotionEvent): Boolean {
-                val p = view.getColumnAndRow(e, true)
-                val pos = p[1] * cols + p[0].coerceIn(0, cols - 1)
-                if (e.action == MotionEvent.ACTION_DOWN) movingA = abs(pos - a) < abs(pos - b)
+            private var fingerX = 0f
+            private var fingerY = 0f
+            private var dragging = false
+            private fun rowsAbove() = emu.screen.activeTranscriptRows
+            private fun posAt(x: Float, y: Float): Int {
+                // geser sedikit ke atas karena bulatan ada di bawah teks
+                val ev = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, x, y - Ui.dp(c, 16), 0)
+                val p = view.getColumnAndRow(ev, true)
+                ev.recycle()
+                return p[1].coerceIn(-rowsAbove(), emu.mRows - 1) * cols + p[0].coerceIn(0, cols - 1)
+            }
+            private fun move() {
+                val pos = posAt(fingerX, fingerY)
                 if (movingA) a = pos else b = pos
                 invalidate()
+            }
+            // jari di tepi atas / bawah: layar ikut bergulir
+            private val scroller = object : Runnable {
+                override fun run() {
+                    if (!dragging || !isAttachedToWindow) return
+                    val edge = Ui.dp(c, 36)
+                    val step = if (fingerY < edge) -1 else if (fingerY > height - edge) 1 else 0
+                    if (step != 0) {
+                        view.topRow = (view.topRow + step).coerceIn(-rowsAbove(), 0)
+                        view.invalidate()
+                        move()
+                    }
+                    postDelayed(this, 60)
+                }
+            }
+            override fun onTouchEvent(e: MotionEvent): Boolean {
+                fingerX = e.x
+                fingerY = e.y
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val pos = posAt(e.x, e.y)
+                        movingA = abs(pos - a) < abs(pos - b)
+                        dragging = true
+                        bar.visibility = View.GONE
+                        post(scroller)
+                    }
+                    MotionEvent.ACTION_MOVE -> move()
+                    else -> {
+                        dragging = false
+                        removeCallbacks(scroller)
+                        // bar muncul di sisi yang jauh dari jari
+                        (bar.layoutParams as FrameLayout.LayoutParams).gravity =
+                            (if (e.y < height / 2) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+                        bar.requestLayout()
+                        bar.visibility = View.VISIBLE
+                    }
+                }
                 return true
             }
         }
         val layer = FrameLayout(c)
-        val bar = LinearLayout(c).apply { background = Ui.rounded(c, Ui.CHIP, 10) }
         fun action(label: String, onClick: () -> Unit) {
             bar.addView(TextView(c).apply {
                 text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
@@ -231,8 +300,7 @@ object Floating {
             }, LinearLayout.LayoutParams(Ui.dp(c, 80), Ui.dp(c, 38)))
         }
         fun copy(value: String) {
-            c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("terminal", value))
-            Toast.makeText(c, "Disalin", Toast.LENGTH_SHORT).show()
+            setClip(value)
             body.removeView(layer)
         }
         action("Salin") {
@@ -307,7 +375,7 @@ object Floating {
                 }
             }
         }
-        override fun onCopyTextToClipboard(s: TerminalSession, text: String?) {}
+        override fun onCopyTextToClipboard(s: TerminalSession, text: String?) { if (text != null) setClip(text) }
         override fun onPasteTextFromClipboard(s: TerminalSession?) {}
         override fun onBell(s: TerminalSession) {}
         override fun onColorsChanged(s: TerminalSession) { tv?.onScreenUpdated() }
@@ -323,7 +391,14 @@ object Floating {
     }
 
     private val viewClient = object : TerminalViewClient {
-        override fun onScale(scale: Float) = 1.0f
+        override fun onScale(scale: Float): Float {
+            val view = tv ?: return 1.0f
+            if (scale > 0.9f && scale < 1.1f) return scale
+            val d = view.resources.displayMetrics.density
+            fontSize = (fontSize + if (scale > 1f) 2 else -2).coerceIn((6 * d).toInt(), (26 * d).toInt())
+            view.setTextSize(fontSize)
+            return 1.0f
+        }
         override fun onSingleTapUp(e: MotionEvent?) { keyboard() }
         override fun shouldBackButtonBeMappedToEscape() = false
         override fun shouldEnforceCharBasedInput() = true
