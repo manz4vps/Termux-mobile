@@ -3,6 +3,8 @@ package com.vsmobile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.view.*
@@ -136,7 +138,6 @@ object Floating {
             button(keys, label, 1f) { current?.session?.write(code) }
         button(keys, "⌨", 1f) { keyboard() }
         val body = FrameLayout(c)
-        button(keys, "Salin", 1.4f) { copyPanel(body) }
         button(keys, "Tempel", 1.6f) { paste() }
         button(keys, "◢", 1f) {}
         resize(keys.getChildAt(keys.childCount - 1), root, lp)
@@ -173,58 +174,80 @@ object Floating {
         }
     }
 
-    /** Pilih baris dengan diketuk, lalu salin (menu seleksi bawaan tidak muncul di jendela mengambang). */
-    private fun copyPanel(body: FrameLayout) {
-        val c = body.context
-        val text = current?.session?.emulator?.screen?.transcriptText ?: return
-        val lines = text.trimEnd().split('\n').takeLast(300)
-        val picked = sortedSetOf<Int>()
-        val adapter = object : BaseAdapter() {
-            override fun getCount() = lines.size
-            override fun getItem(p: Int) = lines[p]
-            override fun getItemId(p: Int) = p.toLong()
-            override fun getView(p: Int, old: View?, parent: ViewGroup?): View {
-                val row = old as? TextView ?: TextView(c).apply {
-                    textSize = 12f; typeface = android.graphics.Typeface.MONOSPACE
-                    setTextColor(Color.parseColor(Ui.TEXT)); setPadding(8, 8, 8, 8)
+    /** Tekan lama: kata terpilih. Geser ujungnya untuk memperluas, lalu Salin. */
+    private fun select(press: MotionEvent) {
+        val view = tv ?: return
+        val body = view.parent as? FrameLayout ?: return
+        val emu = current?.session?.emulator ?: return
+        val c = view.context
+        val cols = emu.mColumns
+        val at = view.getColumnAndRow(press, true)
+        val col = at[0].coerceIn(0, cols - 1)
+        val line = emu.screen.getSelectedText(0, at[1], cols - 1, at[1])
+        var from = col
+        var to = col
+        while (from > 0 && from - 1 < line.length && line[from - 1] != ' ') from--
+        while (to + 1 < line.length && line[to + 1] != ' ') to++
+        // posisi = baris * kolom + kolom, supaya mudah diurutkan
+        var a = at[1] * cols + from
+        var b = at[1] * cols + to
+
+        val mark = object : View(c) {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private var movingA = false
+            override fun onDraw(canvas: Canvas) {
+                val first = minOf(a, b)
+                val last = maxOf(a, b)
+                val r1 = Math.floorDiv(first, cols)
+                val r2 = Math.floorDiv(last, cols)
+                val c1 = Math.floorMod(first, cols)
+                val c2 = Math.floorMod(last, cols)
+                paint.color = Color.parseColor("#668b5cf6")
+                for (r in r1..r2) {
+                    val left = view.getPointX(if (r == r1) c1 else 0)
+                    val right = view.getPointX(if (r == r2) c2 + 1 else cols)
+                    canvas.drawRect(left.toFloat(), view.getPointY(r).toFloat(), right.toFloat(), view.getPointY(r + 1).toFloat(), paint)
                 }
-                row.text = lines[p]
-                row.setBackgroundColor(if (p in picked) Color.parseColor("#4c2f91") else 0)
-                return row
+                paint.color = Color.parseColor(Ui.ACCENT)
+                val radius = Ui.dp(c, 8).toFloat()
+                canvas.drawCircle(view.getPointX(c1).toFloat(), view.getPointY(r1 + 1) + radius, radius, paint)
+                canvas.drawCircle(view.getPointX(c2 + 1).toFloat(), view.getPointY(r2 + 1) + radius, radius, paint)
+            }
+            override fun onTouchEvent(e: MotionEvent): Boolean {
+                val p = view.getColumnAndRow(e, true)
+                val pos = p[1] * cols + p[0].coerceIn(0, cols - 1)
+                if (e.action == MotionEvent.ACTION_DOWN) movingA = abs(pos - a) < abs(pos - b)
+                if (movingA) a = pos else b = pos
+                invalidate()
+                return true
             }
         }
-        val panel = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(Ui.BG))
-        }
-        val list = ListView(c)
-        list.adapter = adapter
-        list.setOnItemClickListener { _, _, p, _ ->
-            if (!picked.remove(p)) picked.add(p)
-            adapter.notifyDataSetChanged()
-        }
-        list.setSelection(lines.size - 1)
-        val bar = LinearLayout(c)
+        val layer = FrameLayout(c)
+        val bar = LinearLayout(c).apply { background = Ui.rounded(c, Ui.CHIP, 10) }
         fun action(label: String, onClick: () -> Unit) {
             bar.addView(TextView(c).apply {
-                this.text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
                 setOnClickListener { onClick() }
-            }, LinearLayout.LayoutParams(0, Ui.dp(c, 40), 1f))
+            }, LinearLayout.LayoutParams(Ui.dp(c, 80), Ui.dp(c, 38)))
         }
         fun copy(value: String) {
             c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("terminal", value))
             Toast.makeText(c, "Disalin", Toast.LENGTH_SHORT).show()
-            body.removeView(panel)
+            body.removeView(layer)
         }
-        action("Salin pilihan") {
-            if (picked.isEmpty()) Toast.makeText(c, "Ketuk baris dulu", Toast.LENGTH_SHORT).show()
-            else copy(picked.joinToString("\n") { lines[it] })
+        action("Salin") {
+            val first = minOf(a, b)
+            val last = maxOf(a, b)
+            copy(emu.screen.getSelectedText(Math.floorMod(first, cols), Math.floorDiv(first, cols),
+                Math.floorMod(last, cols), Math.floorDiv(last, cols)))
         }
-        action("Salin semua") { copy(lines.joinToString("\n")) }
-        action("Batal") { body.removeView(panel) }
-        panel.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        panel.addView(bar)
-        body.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        action("Semua") { copy(emu.screen.transcriptText.trimEnd()) }
+        action("Batal") { body.removeView(layer) }
+        layer.addView(mark, FrameLayout.LayoutParams(-1, -1))
+        // bar di atas kalau teks yang dipilih ada di bawah, dan sebaliknya
+        val side = if (press.y < view.height / 2) Gravity.BOTTOM else Gravity.TOP
+        layer.addView(bar, FrameLayout.LayoutParams(-2, -2, side or Gravity.CENTER_HORIZONTAL))
+        body.addView(layer, FrameLayout.LayoutParams(-1, -1))
     }
 
     /** Android hanya mengizinkan baca clipboard saat jendela sedang fokus. */
@@ -309,7 +332,10 @@ object Floating {
         override fun copyModeChanged(copyMode: Boolean) {}
         override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?) = false
         override fun onKeyUp(keyCode: Int, e: KeyEvent?) = false
-        override fun onLongPress(event: MotionEvent?) = true // mode seleksi dimatikan di jendela ini
+        override fun onLongPress(event: MotionEvent?): Boolean {
+            if (event != null) select(event)
+            return true // menu seleksi bawaan tidak muncul di jendela mengambang
+        }
         override fun readControlKey() = false
         override fun readAltKey() = false
         override fun readShiftKey() = false
