@@ -62,7 +62,7 @@ class TermHost(
 
     // ---------- Sesi ----------
     private fun clientFor(entry: TermStore.Entry) = object : TerminalSessionClient {
-        override fun onTextChanged(changedSession: TerminalSession) { if (entry === current) tv.onScreenUpdated() }
+        override fun onTextChanged(changedSession: TerminalSession) { if (entry === current) { tv.onScreenUpdated(); tv.blink() } }
         override fun onTitleChanged(changedSession: TerminalSession) {}
         override fun onSessionFinished(finishedSession: TerminalSession) {
             act.runOnUiThread { finished(entry, finishedSession) }
@@ -126,6 +126,7 @@ class TermHost(
         else s.updateTerminalSessionClient(clientFor(entry))
         tv.attachSession(s)
         tv.onScreenUpdated()
+        tv.post { tv.blink() }
         onListChanged()
     }
 
@@ -204,7 +205,7 @@ class TermHost(
         override fun readShiftKey() = false
         override fun readFnKey() = false
         override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?) = false
-        override fun onEmulatorSet() {}
+        override fun onEmulatorSet() { tv.blink() }
         override fun logError(tag: String?, message: String?) {}
         override fun logWarn(tag: String?, message: String?) {}
         override fun logInfo(tag: String?, message: String?) {}

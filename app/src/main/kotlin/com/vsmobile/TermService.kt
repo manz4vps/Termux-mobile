@@ -45,7 +45,22 @@ class TermService : Service() {
             .build()
         startForeground(1, n)
         applyLocks()
+        keepSshAlive()
         return START_NOT_STICKY
+    }
+
+    /** Kirim sinyal tiap 5 detik supaya koneksi SSH yang diam tidak diputus jaringan. */
+    private fun keepSshAlive() {
+        try {
+            val f = java.io.File(Termux.HOME, ".ssh/config")
+            f.parentFile?.mkdirs()
+            // ganti blok lama buatan app (mis. 30 detik) dengan yang 5 detik
+            val block = Regex("\\n?Host \\*\\n\\s*ServerAliveInterval \\d+\\n\\s*ServerAliveCountMax \\d+\\n")
+            val rest = if (f.exists()) f.readText().replace(block, "") else ""
+            // kalau kamu menulis pengaturan ServerAlive sendiri, itu tidak diubah
+            f.writeText(if (rest.contains("ServerAliveInterval")) rest
+                else rest + "\nHost *\n    ServerAliveInterval 5\n    ServerAliveCountMax 60\n")
+        } catch (_: Exception) {}
     }
 
     @Suppress("DEPRECATION")

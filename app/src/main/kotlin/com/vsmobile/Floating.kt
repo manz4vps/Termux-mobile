@@ -12,8 +12,16 @@ import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import kotlin.math.abs
 
+/** Kursor kedip saat diam; diulang dari awal (tampak) setiap ada ketikan/output. */
+fun TerminalView.blink() {
+    setTerminalCursorBlinkerRate(500)
+    setTerminalCursorBlinkerState(true, true)
+}
+
 /** Bulatan mengambang + jendela terminal di atas aplikasi lain. */
 object Floating {
+    private const val PASSIVE = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    private var winLp: WindowManager.LayoutParams? = null
     private var bubble: View? = null
     private var window: View? = null
     private var tv: TerminalView? = null
@@ -76,6 +84,7 @@ object Floating {
         } else s.updateTerminalSessionClient(sessionClient)
         view.attachSession(s)
         view.onScreenUpdated()
+        view.post { view.blink() }
         title?.text = e.name
     }
 
@@ -89,7 +98,7 @@ object Floating {
         bubble = null
         val screen = c.resources.displayMetrics
         val lp = params((screen.widthPixels * 0.92f).toInt(), (screen.heightPixels * 0.45f).toInt(),
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL).apply {
+            PASSIVE).apply {
             x = (screen.widthPixels * 0.04f).toInt(); y = Ui.dp(c, 60)
         }
         val root = LinearLayout(c).apply {
@@ -112,6 +121,8 @@ object Floating {
         button(head, "—", 1f) { hide(); showBubble(c) }
         button(head, "✕", 1f) { hide() }
         drag(name, root, lp) {}
+        winLp = lp
+        root.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) release(); false }
         val view = TerminalView(c, null)
         view.setTerminalViewClient(viewClient)
         view.isFocusable = true
@@ -134,8 +145,26 @@ object Floating {
 
     private fun keyboard() {
         val view = tv ?: return
-        view.requestFocus()
-        view.context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+        focusable(true)
+        view.postDelayed({
+            view.requestFocus()
+            view.context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+        }, 100)
+    }
+
+    private fun focusable(on: Boolean) {
+        val root = window ?: return
+        val lp = winLp ?: return
+        lp.flags = if (on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else PASSIVE
+        wm(root.context).updateViewLayout(root, lp)
+    }
+
+    /** Ketuk di luar jendela: kembalikan keyboard ke aplikasi lain. */
+    private fun release() {
+        val view = tv ?: return
+        view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+        focusable(false)
     }
 
     /** Lepas semua tampilan mengambang. true kalau jendela terminal tadi terbuka. */
@@ -147,7 +176,7 @@ object Floating {
     }
 
     private val sessionClient = object : TerminalSessionClient {
-        override fun onTextChanged(changedSession: TerminalSession) { if (changedSession === current?.session) tv?.onScreenUpdated() }
+        override fun onTextChanged(changedSession: TerminalSession) { if (changedSession === current?.session) { tv?.onScreenUpdated(); tv?.blink() } }
         override fun onTitleChanged(changedSession: TerminalSession) {}
         override fun onSessionFinished(finishedSession: TerminalSession) {
             tv?.post {
@@ -191,7 +220,7 @@ object Floating {
         override fun readShiftKey() = false
         override fun readFnKey() = false
         override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?) = false
-        override fun onEmulatorSet() {}
+        override fun onEmulatorSet() { tv?.blink() }
         override fun logError(tag: String?, message: String?) {}
         override fun logWarn(tag: String?, message: String?) {}
         override fun logInfo(tag: String?, message: String?) {}
