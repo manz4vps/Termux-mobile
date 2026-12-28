@@ -129,6 +129,10 @@ class TermHost(
         onListChanged()
     }
 
+    fun sync() {
+        open(current?.takeIf { it in TermStore.entries } ?: TermStore.entries.lastOrNull() ?: TermStore.add())
+    }
+
     fun newSession(): TermStore.Entry { val e = TermStore.add(); open(e); return e }
 
     fun close(entry: TermStore.Entry) {

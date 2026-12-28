@@ -124,8 +124,29 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun toggleFloating() {
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            prefs.edit().putBoolean("floating", true).apply()
+            Toast.makeText(this, "Izinkan 'Tampil di atas aplikasi lain', lalu kembali", Toast.LENGTH_LONG).show()
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:$packageName")))
+            return
+        }
+        val on = !prefs.getBoolean("floating", false)
+        prefs.edit().putBoolean("floating", on).apply()
+        Toast.makeText(this, if (on) "Aktif: bulatan muncul saat aplikasi diminimize" else "Jendela mengambang dimatikan", Toast.LENGTH_LONG).show()
+        if (on) moveTaskToBack(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (inMain && !isFinishing && prefs.getBoolean("floating", false) &&
+            android.provider.Settings.canDrawOverlays(this)) Floating.showBubble(applicationContext)
+    }
+
     override fun onResume() {
         super.onResume()
+        if (Floating.hide()) host?.sync() // ambil lagi sesi dari jendela mengambang
         files?.reloadIfShown()
         if (storagePromptShown) { storagePromptShown = false; return }
         if (inMain) startPing()
@@ -363,6 +384,7 @@ class MainActivity : Activity() {
             drawer?.closeDrawer(Gravity.START)
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(10), dp(16), dp(6)) })
 
+        box.addView(menuRow("⭕   Jendela mengambang") { toggleFloating() })
         box.addView(menuRow("🔌   Port & proses") { showPage(Page.PORTS) })
         box.addView(menuRow("⚙   Pengaturan") { showPage(Page.SETTINGS) })
         box.addView(menuRow("🚪   Keluar") { confirmQuit() })
