@@ -120,6 +120,7 @@ class TermHost(
     }
 
     fun open(entry: TermStore.Entry) {
+        Selector.dismissAll()
         current = entry
         var s = entry.session
         if (s == null || !s.isRunning) s = createSession(entry)
@@ -198,7 +199,18 @@ class TermHost(
         override fun copyModeChanged(copyMode: Boolean) {}
         override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?) = false
         override fun onKeyUp(keyCode: Int, e: KeyEvent?) = false
-        override fun onLongPress(event: MotionEvent?) = false
+        override fun onLongPress(event: MotionEvent?): Boolean {
+            if (event == null) return false
+            val clipboard = act.getSystemService(android.content.ClipboardManager::class.java)
+            Selector.show(tv, event, {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("terminal", it))
+                android.widget.Toast.makeText(act, "Disalin", android.widget.Toast.LENGTH_SHORT).show()
+            }, {
+                val t = clipboard.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString()
+                if (!t.isNullOrEmpty()) tv.mEmulator?.paste(t)
+            })
+            return true
+        }
         override fun readControlKey(): Boolean { val v = TermStore.ctrl; if (v) { TermStore.ctrl = false; TermStore.onMods?.invoke() }; return v }
         override fun readAltKey(): Boolean { val v = TermStore.alt; if (v) { TermStore.alt = false; TermStore.onMods?.invoke() }; return v }
         override fun readShiftKey() = false
