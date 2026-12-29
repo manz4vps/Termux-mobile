@@ -169,8 +169,7 @@ class TermHost(
     }
 
     private fun showKeyboard() {
-        tv.requestFocus()
-        act.getSystemService(InputMethodManager::class.java).showSoftInput(tv, 0)
+        PasteInput.show(tv)
     }
 
     fun onShown() { tv.post { showKeyboard() } }

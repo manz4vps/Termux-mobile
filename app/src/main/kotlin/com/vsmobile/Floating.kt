@@ -26,7 +26,10 @@ fun TerminalView.blink() {
 object Floating {
     private const val PASSIVE = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
     private var fontSize = 0
+    private var ctrlView: TextView? = null
     private var winLp: WindowManager.LayoutParams? = null
+    private val added = mutableListOf<View>() // semua yang menempel di layar
+    private var ctrl = false
     private var bubble: View? = null
     private var window: View? = null
     private var tv: TerminalView? = null
@@ -78,6 +81,7 @@ object Floating {
         val lp = params(size, size, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE).apply { x = 0; y = Ui.dp(c, 180) }
         drag(v, v, lp, { openWindow(c) }, snap = true)
         wm(c).addView(v, lp)
+        added.add(v)
         bubble = v
     }
 
@@ -103,6 +107,7 @@ object Floating {
     }
 
     private fun openWindow(c: Context) {
+        if (window != null) return
         bubble?.let { wm(c).removeView(it) }
         bubble = null
         val screen = c.resources.displayMetrics
@@ -140,9 +145,18 @@ object Floating {
         if (fontSize == 0) fontSize = (11 * screen.density).toInt()
         view.setTextSize(fontSize)
         val keys = LinearLayout(c)
-        for ((label, code) in listOf("ESC" to "\u001b", "TAB" to "\t", "^C" to "\u0003", "↑" to "\u001b[A", "↓" to "\u001b[B"))
-            button(keys, label, 1f) { current?.session?.write(code) }
-        button(keys, "⌨", 1f) { keyboard() }
+        fun send(label: String, code: String) = button(keys, label, 1f) { current?.session?.write(code) }
+        send("ESC", "\u001b")
+        ctrl = false
+        button(keys, "CTRL", 1.3f) {}
+        val ctrlKey = keys.getChildAt(keys.childCount - 1) as TextView
+        ctrlKey.setOnClickListener { setCtrl(!ctrl, ctrlKey) }
+        ctrlView = ctrlKey
+        send("TAB", "\t")
+        send("←", "\u001b[D")
+        send("↑", "\u001b[A")
+        send("↓", "\u001b[B")
+        send("→", "\u001b[C")
         val body = FrameLayout(c)
         button(keys, "Tempel", 1.6f) { paste() }
         button(keys, "◢", 1f) {}
@@ -155,6 +169,7 @@ object Floating {
         title = name
         window = root
         wm(c).addView(root, lp)
+        added.add(root)
         attach(current?.takeIf { it in TermStore.entries } ?: TermStore.entries.lastOrNull() ?: TermStore.add())
     }
 
@@ -233,17 +248,39 @@ object Floating {
                     canvas.drawRect(left.toFloat(), view.getPointY(r).toFloat(), right.toFloat(), view.getPointY(r + 1).toFloat(), paint)
                 }
                 paint.color = Color.parseColor(Ui.ACCENT)
-                val radius = Ui.dp(c, 8).toFloat()
-                canvas.drawCircle(view.getPointX(c1).toFloat(), view.getPointY(r1 + 1) + radius, radius, paint)
-                canvas.drawCircle(view.getPointX(c2 + 1).toFloat(), view.getPointY(r2 + 1) + radius, radius, paint)
+                val r = Ui.dp(c, 11).toFloat()
+                fun handle(x: Float, y: Float, side: Int) { // side -1 = kiri, 1 = kanan
+                    canvas.drawCircle(x + side * r, y + r, r, paint)
+                    canvas.drawRect(minOf(x, x + side * r), y, maxOf(x, x + side * r), y + r, paint)
+                }
+                handle(view.getPointX(c1).toFloat(), view.getPointY(r1 + 1).toFloat(), -1)
+                handle(view.getPointX(c2 + 1).toFloat(), view.getPointY(r2 + 1).toFloat(), 1)
+            }
+            /** Menu menempel di atas pilihan, atau di bawahnya kalau tidak muat. */
+            fun placeMenu() {
+                val top = view.getPointY(Math.floorDiv(minOf(a, b), cols))
+                val bottom = view.getPointY(Math.floorDiv(maxOf(a, b), cols) + 1) + Ui.dp(c, 26)
+                val y = if (top - bar.height >= 0) top - bar.height else bottom
+                bar.translationY = y.coerceIn(0, maxOf(0, height - bar.height)).toFloat()
+                bar.visibility = View.VISIBLE
             }
             private var fingerX = 0f
             private var fingerY = 0f
             private var dragging = false
+            private var scrolling = false
+            private var lastY = 0f
+            private fun near(x: Float, y: Float, pos: Int, after: Int): Float {
+                val r = Math.floorDiv(pos, cols)
+                val dx = x - view.getPointX(Math.floorMod(pos, cols) + after) - Ui.dp(c, if (after == 0) -11 else 11)
+                val dy = y - (view.getPointY(r + 1) + Ui.dp(c, 11))
+                return dx * dx + dy * dy
+            }
             private fun rowsAbove() = emu.screen.activeTranscriptRows
             private fun posAt(x: Float, y: Float): Int {
                 // geser sedikit ke atas karena bulatan ada di bawah teks
-                val ev = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, x, y - Ui.dp(c, 16), 0)
+                val start = if (movingA) a <= b else b < a
+                val dx = if (start) Ui.dp(c, 11) else -Ui.dp(c, 11)
+                val ev = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, x + dx, y - Ui.dp(c, 16), 0)
                 val p = view.getColumnAndRow(ev, true)
                 ev.recycle()
                 return p[1].coerceIn(-rowsAbove(), emu.mRows - 1) * cols + p[0].coerceIn(0, cols - 1)
@@ -272,21 +309,32 @@ object Floating {
                 fingerY = e.y
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        val pos = posAt(e.x, e.y)
-                        movingA = abs(pos - a) < abs(pos - b)
+                        val first = near(e.x, e.y, minOf(a, b), 0)
+                        val last = near(e.x, e.y, maxOf(a, b), 1)
+                        val reach = Ui.dp(c, 36).toFloat()
+                        scrolling = minOf(first, last) > reach * reach
+                        if (scrolling) { lastY = e.y; return true }
+                        movingA = (first < last) == (a <= b)
                         dragging = true
                         bar.visibility = View.GONE
                         post(scroller)
                     }
-                    MotionEvent.ACTION_MOVE -> move()
+                    MotionEvent.ACTION_MOVE -> if (!scrolling) move() else {
+                        val line = view.getPointY(1) - view.getPointY(0)
+                        val rows = ((e.y - lastY) / line).toInt()
+                        if (rows != 0) {
+                            view.topRow = (view.topRow - rows).coerceIn(-rowsAbove(), 0)
+                            lastY += rows * line
+                            view.invalidate()
+                            invalidate()
+                        }
+                    }
                     else -> {
-                        dragging = false
-                        removeCallbacks(scroller)
-                        // bar muncul di sisi yang jauh dari jari
-                        (bar.layoutParams as FrameLayout.LayoutParams).gravity =
-                            (if (e.y < height / 2) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
-                        bar.requestLayout()
-                        bar.visibility = View.VISIBLE
+                        if (!scrolling) {
+                            dragging = false
+                            removeCallbacks(scroller)
+                        }
+                        placeMenu()
                     }
                 }
                 return true
@@ -297,7 +345,7 @@ object Floating {
             bar.addView(TextView(c).apply {
                 text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
                 setOnClickListener { onClick() }
-            }, LinearLayout.LayoutParams(Ui.dp(c, 80), Ui.dp(c, 38)))
+            }, LinearLayout.LayoutParams(Ui.dp(c, 66), Ui.dp(c, 42)))
         }
         fun copy(value: String) {
             setClip(value)
@@ -309,12 +357,13 @@ object Floating {
             copy(emu.screen.getSelectedText(Math.floorMod(first, cols), Math.floorDiv(first, cols),
                 Math.floorMod(last, cols), Math.floorDiv(last, cols)))
         }
+        action("Tempel") { body.removeView(layer); paste() }
         action("Semua") { copy(emu.screen.transcriptText.trimEnd()) }
         action("Batal") { body.removeView(layer) }
         layer.addView(mark, FrameLayout.LayoutParams(-1, -1))
-        // bar di atas kalau teks yang dipilih ada di bawah, dan sebaliknya
-        val side = if (press.y < view.height / 2) Gravity.BOTTOM else Gravity.TOP
-        layer.addView(bar, FrameLayout.LayoutParams(-2, -2, side or Gravity.CENTER_HORIZONTAL))
+        layer.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        bar.visibility = View.INVISIBLE
+        bar.post { mark.placeMenu() }
         body.addView(layer, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -329,12 +378,17 @@ object Floating {
         }, 250)
     }
 
+    private fun setCtrl(on: Boolean, key: TextView) {
+        ctrl = on
+        key.setBackgroundColor(if (on) Color.parseColor(Ui.ACCENT) else 0)
+        if (on) keyboard()
+    }
+
     private fun keyboard() {
         val view = tv ?: return
         focusable(true)
         view.postDelayed({
-            view.requestFocus()
-            view.context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+            PasteInput.show(view)
         }, 100)
     }
 
@@ -356,7 +410,8 @@ object Floating {
     /** Lepas semua tampilan mengambang. true kalau jendela terminal tadi terbuka. */
     fun hide(): Boolean {
         val wasOpen = window != null
-        listOfNotNull(bubble, window).forEach { wm(it.context).removeView(it) }
+        added.forEach { if (it.isAttachedToWindow) wm(it.context).removeViewImmediate(it) }
+        added.clear()
         bubble = null; window = null; tv = null; title = null
         return wasOpen
     }
@@ -411,11 +466,14 @@ object Floating {
             if (event != null) select(event)
             return true // menu seleksi bawaan tidak muncul di jendela mengambang
         }
-        override fun readControlKey() = false
+        override fun readControlKey() = ctrl
         override fun readAltKey() = false
         override fun readShiftKey() = false
         override fun readFnKey() = false
-        override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?) = false
+        override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?): Boolean {
+            if (ctrl) ctrlView?.let { setCtrl(false, it) } // CTRL berlaku sekali
+            return false
+        }
         override fun onEmulatorSet() { tv?.blink() }
         override fun logError(tag: String?, message: String?) {}
         override fun logWarn(tag: String?, message: String?) {}
