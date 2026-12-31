@@ -104,38 +104,40 @@ class Selector private constructor(
         }
         handle(minOf(a, b), -1)
         handle(maxOf(a, b), 1)
-        if (mode == 1) magnify(c)
         postInvalidateDelayed(100) // output baru tetap terlihat
     }
 
-    /** Kaca pembesar di atas jempol. */
-    private fun magnify(c: Canvas) {
-        val w = dp(160).toFloat()
-        val h = dp(52).toFloat()
-        val moving = if (movingA) a else b
-        // pusatkan pada huruf yang sedang dipilih, bukan pada jari
-        val cx = term.getPointX(col(moving)).toFloat()
-        val cy = (term.getPointY(row(moving)) + term.getPointY(row(moving) + 1)) / 2f
-        val left = (fx - w / 2).coerceIn(0f, maxOf(0f, width - w))
-        var top = fy - h - dp(56)
-        if (top < 0) top = fy + dp(40)
-        paint.color = Color.WHITE
-        c.drawRoundRect(left - dp(2), top - dp(2), left + w + dp(2), top + h + dp(2), 16f, 16f, paint)
-        c.save()
-        c.clipRect(left, top, left + w, top + h)
-        c.translate(left + w / 2, top + h / 2)
-        c.scale(1.5f, 1.5f)
-        c.translate(-cx, -cy)
-        drawTerminal(c)
-        c.restore()
+    // kaca pembesar bawaan Android (Android 9 ke atas)
+    private val magnifier by lazy {
+        if (android.os.Build.VERSION.SDK_INT >= 28) android.widget.Magnifier(this) else null
+    }
+    private val showMagnifier = Runnable {
+        if (mode == 1 && android.os.Build.VERSION.SDK_INT >= 28) {
+            val moving = if (movingA) a else b
+            val y = (term.getPointY(row(moving)) + term.getPointY(row(moving) + 1)) / 2f
+            magnifier?.show(fx.coerceIn(0f, width.toFloat()), y)
+        }
+    }
+
+    private fun hideMagnifier() {
+        removeCallbacks(showMagnifier)
+        if (android.os.Build.VERSION.SDK_INT >= 28) magnifier?.dismiss()
+    }
+
+    override fun onDetachedFromWindow() {
+        hideMagnifier()
+        super.onDetachedFromWindow()
     }
 
     private fun drag() {
         // bulatan ada di bawah-samping huruf, jadi titik pilih digeser
         val start = if (movingA) a <= b else b < a
         val pos = posAt(fx + if (start) radius else -radius, fy - dp(16))
-        if (movingA) a = pos else b = pos
-        invalidate()
+        if (pos != (if (movingA) a else b)) {
+            if (movingA) a = pos else b = pos
+            invalidate() // gambar ulang hanya kalau pilihannya berubah, biar ringan
+        }
+        post(showMagnifier) // setelah layar tergambar
     }
 
     private val scroller = object : Runnable {
@@ -200,6 +202,7 @@ class Selector private constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
                 removeCallbacks(scroller)
+                hideMagnifier()
                 val tapped = mode == 2 && e.actionMasked == MotionEvent.ACTION_UP
                 mode = 0
                 if (tapped) dismiss() else { invalidate(); placeMenu() }
